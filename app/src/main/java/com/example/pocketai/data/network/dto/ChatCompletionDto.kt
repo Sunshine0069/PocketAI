@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 data class ChatCompletionRequest(
     val model: String,
     val messages: List<ChatRequestMessage>,
+    val stream: Boolean = false,
 )
 
 @Serializable
@@ -17,11 +18,15 @@ data class ChatRequestMessage(
 @Serializable
 data class ChatCompletionResponse(
     val choices: List<ChatCompletionChoice> = emptyList(),
+    val error: ApiErrorDto? = null,
 )
 
 @Serializable
 data class ChatCompletionChoice(
     val message: ChatResponseMessage? = null,
+    val delta: ChatResponseMessage? = null,
+    @kotlinx.serialization.SerialName("finish_reason")
+    val finishReason: String? = null,
 )
 
 @Serializable

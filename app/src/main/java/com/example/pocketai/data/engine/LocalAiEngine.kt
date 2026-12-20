@@ -25,12 +25,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 
-class LocalAiEngine(
+internal class LocalAiEngine(
     private val modelRepository: LocalModelRepository,
-    private val cacheDir: File,
+    private val engineCache: LocalEngineCache<Engine>,
 ) : AiEngine {
     override val type: AiEngineType = AiEngineType.LOCAL
 
@@ -40,46 +44,55 @@ class LocalAiEngine(
         return modelRepository.state.map { it is LocalModelState.Ready }
     }
 
-    override suspend fun generate(messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
-        val installedModel = (modelRepository.state.value as? LocalModelState.Ready)?.model
+    override suspend fun generate(messages: List<ChatMessage>): String =
+        stream(messages).fold(StringBuilder()) { reply, delta -> reply.append(delta) }.toString().trim()
+
+    override fun stream(messages: List<ChatMessage>): Flow<String> = flow {
+        engineCache.withEngine(::installedModelPath) { runtime ->
+            emitAll(localReplyFlow { LiteRtSession(messages, runtime) })
+        }
+    }.catch { error ->
+        when (error) {
+            is CancellationException, is AiException -> throw error
+            is Exception, is OutOfMemoryError, is LinkageError ->
+                throw AiException(AiError(AiErrorKind.LOCAL_MODEL_LOAD_FAILED), error)
+            else -> throw error
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun installedModelPath(): String {
+        val model = modelRepository.installedModel()
             ?: throw AiException(AiError(AiErrorKind.LOCAL_MODEL_NOT_INSTALLED))
-        val modelFile = File(installedModel.filePath)
-        if (!modelFile.isFile) {
+        val file = File(model.filePath)
+        if (!file.isFile || file.length() != model.sizeBytes) {
             throw AiException(AiError(AiErrorKind.LOCAL_MODEL_NOT_INSTALLED))
         }
+        return file.absolutePath
+    }
 
-        val systemInstruction = messages
-            .filter { it.role == ChatRole.SYSTEM }
-            .joinToString(separator = "\n\n") { it.content.trim() }
-            .ifBlank { DEFAULT_SYSTEM_INSTRUCTION }
-        val dialogue = messages.filter { it.role != ChatRole.SYSTEM }
-        val latestMessage = dialogue.lastOrNull()
-        if (latestMessage?.role != ChatRole.USER || latestMessage.content.isBlank()) {
-            throw AiException(AiError(AiErrorKind.INVALID_CONFIGURATION))
-        }
-        val history = dialogue
-            .dropLast(1)
-            .mapNotNull { it.toLiteRtMessage() }
+    private inner class LiteRtSession(
+        private val messages: List<ChatMessage>,
+        private val runtime: Engine,
+    ) : LocalSession {
+        private var conversation: Conversation? = null
 
-        var engine: Engine? = null
-        var conversation: Conversation? = null
-        var loading = true
-        try {
-            currentCoroutineContext().ensureActive()
-            if (!cacheDir.isDirectory) {
-                cacheDir.mkdirs()
+        override suspend fun load(): Flow<String> {
+
+            val systemInstruction = messages
+                .filter { it.role == ChatRole.SYSTEM }
+                .joinToString(separator = "\n\n") { it.content.trim() }
+                .ifBlank { DEFAULT_SYSTEM_INSTRUCTION }
+            val dialogue = messages.filter { it.role != ChatRole.SYSTEM }
+            val latestMessage = dialogue.lastOrNull()
+            if (latestMessage?.role != ChatRole.USER || latestMessage.content.isBlank()) {
+                throw AiException(AiError(AiErrorKind.INVALID_CONFIGURATION))
             }
-            engine = Engine(
-                EngineConfig(
-                    modelPath = modelFile.absolutePath,
-                    backend = Backend.CPU(),
-                    cacheDir = cacheDir.absolutePath,
-                ),
-            )
+            val history = dialogue
+                .dropLast(1)
+                .mapNotNull { it.toLiteRtMessage() }
+
             currentCoroutineContext().ensureActive()
-            engine.initialize()
-            currentCoroutineContext().ensureActive()
-            conversation = engine.createConversation(
+            val session = runtime.createConversation(
                 ConversationConfig(
                     systemInstruction = Contents.of(systemInstruction),
                     initialMessages = history,
@@ -92,39 +105,19 @@ class LocalAiEngine(
                     thinkingConfig = ThinkingConfig(enableThinking = false),
                 ),
             )
-            loading = false
-
-            val reply = StringBuilder()
-            conversation.sendMessageAsync(latestMessage.content).collect { message ->
+            conversation = session
+            return flow {
                 currentCoroutineContext().ensureActive()
-                reply.append(message.extractText())
+                session.sendMessageAsync(latestMessage.content).collect { emit(it.extractText()) }
             }
-            val replyText = reply.toString().trim()
-            if (replyText.isEmpty()) {
-                throw AiException(AiError(AiErrorKind.EMPTY_RESPONSE))
-            }
-            replyText
-        } catch (error: CancellationException) {
-            runCatching { conversation?.cancelProcess() }
-            throw error
-        } catch (error: AiException) {
-            throw error
-        } catch (error: OutOfMemoryError) {
-            throw AiException(AiError(AiErrorKind.LOCAL_MODEL_LOAD_FAILED), error)
-        } catch (error: Throwable) {
-            throw AiException(
-                AiError(
-                    if (loading) {
-                        AiErrorKind.LOCAL_MODEL_LOAD_FAILED
-                    } else {
-                        AiErrorKind.LOCAL_MODEL_INFERENCE_FAILED
-                    },
-                ),
-                error,
-            )
-        } finally {
-            runCatching { conversation?.close() }
-            runCatching { engine?.close() }
+        }
+
+        override fun cancel() {
+            conversation?.cancelProcess()
+        }
+
+        override fun close() {
+            conversation?.close()
         }
     }
 
@@ -140,8 +133,67 @@ class LocalAiEngine(
             .joinToString(separator = "") { it.text }
     }
 
-    private companion object {
+    companion object {
+        fun createCache(cacheDir: File) = LocalEngineCache(
+            create = { path ->
+                if (!cacheDir.isDirectory && !cacheDir.mkdirs() && !cacheDir.isDirectory) {
+                    throw AiException(AiError(AiErrorKind.LOCAL_MODEL_LOAD_FAILED))
+                }
+                Engine(
+                    EngineConfig(
+                        modelPath = path,
+                        backend = Backend.CPU(),
+                        cacheDir = cacheDir.absolutePath,
+                    ),
+                )
+            },
+            initialize = { it.initialize() },
+        )
+
         const val MAX_OUTPUT_TOKENS = 256
         const val DEFAULT_SYSTEM_INSTRUCTION = "你是一个简洁、可靠的中文 AI 助手。"
     }
 }
+
+// Each collection owns one session, including cleanup if initialization fails halfway.
+internal interface LocalSession : AutoCloseable {
+    suspend fun load(): Flow<String>
+    fun cancel()
+}
+
+internal fun localReplyFlow(createSession: () -> LocalSession): Flow<String> = flow {
+    val session = createSession()
+    try {
+        val chunks = try {
+            session.load()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: AiException) {
+            throw error
+        } catch (error: Exception) {
+            throw AiException(AiError(AiErrorKind.LOCAL_MODEL_LOAD_FAILED), error)
+        }
+
+        var hasText = false
+        chunks.collect { delta ->
+            currentCoroutineContext().ensureActive()
+            if (delta.isNotEmpty()) {
+                if (delta.isNotBlank()) hasText = true
+                emit(delta)
+            }
+        }
+        if (!hasText) throw AiException(AiError(AiErrorKind.EMPTY_RESPONSE))
+    } catch (error: CancellationException) {
+        runCatching { session.cancel() }
+        throw error
+    } finally {
+        session.close()
+    }
+}.catch { error ->
+    when (error) {
+        is CancellationException, is AiException -> throw error
+        is OutOfMemoryError, is LinkageError ->
+            throw AiException(AiError(AiErrorKind.LOCAL_MODEL_LOAD_FAILED), error)
+        else -> throw AiException(AiError(AiErrorKind.LOCAL_MODEL_INFERENCE_FAILED), error)
+    }
+}.flowOn(Dispatchers.IO)

@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
+    implementation(libs.commonmark)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.litertlm.android)
     implementation(libs.androidx.room.runtime)

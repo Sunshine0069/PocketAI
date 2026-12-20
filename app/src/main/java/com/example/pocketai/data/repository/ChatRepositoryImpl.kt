@@ -6,21 +6,31 @@ import com.example.pocketai.data.local.entity.ConversationEntity
 import com.example.pocketai.data.local.toEntity
 import com.example.pocketai.data.local.toModel
 import com.example.pocketai.data.local.toSummary
+import com.example.pocketai.domain.chat.MemoryContext
 import com.example.pocketai.domain.chat.PromptBuilder
+import com.example.pocketai.domain.engine.AiEngine
 import com.example.pocketai.domain.repository.ChatRepository
 import com.example.pocketai.domain.repository.SettingsRepository
 import com.example.pocketai.model.AiEngineType
+import com.example.pocketai.model.AiError
+import com.example.pocketai.model.AiErrorKind
+import com.example.pocketai.model.AiException
 import com.example.pocketai.model.ChatMessage
 import com.example.pocketai.model.ChatRole
 import com.example.pocketai.model.Conversation
 import com.example.pocketai.model.ConversationSummary
+import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 
 class ChatRepositoryImpl(
     private val chatDao: ChatDao,
     private val settingsRepository: SettingsRepository,
     private val engineProvider: AiEngineProvider,
     private val promptBuilder: PromptBuilder = PromptBuilder(),
+    private val memories: MemoryRepository? = null,
 ) : ChatRepository {
     private val localPromptBuilder = PromptBuilder(
         maxMessages = LOCAL_MAX_MESSAGES,
@@ -59,39 +69,48 @@ class ChatRepositoryImpl(
         )
     }
 
-    override suspend fun saveMessage(
-        conversationId: String,
-        message: ChatMessage,
-    ) {
-        chatDao.insertConversation(
-            ConversationEntity(
-                id = conversationId,
-                title = "",
-                createdAtMillis = message.createdAtMillis,
-                updatedAtMillis = message.createdAtMillis,
-            ),
-        )
-        chatDao.insertMessage(message.toEntity(conversationId))
-
+    override suspend fun saveMessage(conversationId: String, message: ChatMessage) {
         val title = if (message.role == ChatRole.USER) {
             message.content.trim().take(MAX_TITLE_LENGTH)
         } else {
             ""
         }
-        chatDao.touchConversation(
-            conversationId = conversationId,
-            updatedAtMillis = message.createdAtMillis,
-            title = title,
-        )
+        chatDao.saveMessage(message.toEntity(conversationId), title)
     }
 
-    override suspend fun generateReply(messages: List<ChatMessage>): String {
-        val selectedEngine = settingsRepository.settings.first().selectedEngine
-        val promptMessages = when (selectedEngine) {
-            AiEngineType.LOCAL -> localPromptBuilder.build(messages)
-            AiEngineType.REMOTE -> promptBuilder.build(messages)
+    override suspend fun generateReply(messages: List<ChatMessage>): String =
+        withPrompt(messages) { engine, prompt -> engine.generate(prompt) }
+
+    override fun streamReply(
+        messages: List<ChatMessage>,
+        requestedEngine: AiEngineType,
+    ): Flow<String> = flow {
+        withPrompt(messages) { engine, prompt ->
+            // Never redirect a pending local request to a newly selected cloud engine.
+            if (engine.type != requestedEngine) throw AiException(AiError(AiErrorKind.ENGINE_UNAVAILABLE))
+            emitAll(engine.stream(prompt))
         }
-        return engineProvider.getEngine(selectedEngine).generate(promptMessages)
+    }
+
+    private suspend fun <T> withPrompt(
+        messages: List<ChatMessage>,
+        block: suspend (AiEngine, List<ChatMessage>) -> T,
+    ): T {
+        val selectedEngine = settingsRepository.settings.first().selectedEngine
+        val builder = when (selectedEngine) {
+            AiEngineType.LOCAL -> localPromptBuilder
+            AiEngineType.REMOTE -> promptBuilder
+        }
+        val memory = try {
+            memories?.memory?.first()
+        } catch (_: IOException) {
+            // A local read failure must never reuse a stale cloud permission.
+            null
+        }
+        val input = if (memory == null) messages else {
+            MemoryContext.attach(messages, memory, selectedEngine, builder.maxCharacters)
+        }
+        return block(engineProvider.getEngine(selectedEngine), builder.build(input))
     }
 
     private companion object {

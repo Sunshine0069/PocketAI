@@ -2,33 +2,25 @@ package com.example.pocketai.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Set of Material typography styles to start with
+private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = height.sp,
+    letterSpacing = 0.sp,
+)
+
 val Typography = Typography(
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp
-    )
-    /* Other default text styles to override
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
-    */
+    headlineSmall = type(26, 36, FontWeight.Bold),
+    titleLarge = type(21, 28, FontWeight.Bold),
+    titleMedium = type(17, 24, FontWeight.SemiBold),
+    titleSmall = type(15, 22, FontWeight.SemiBold),
+    bodyLarge = type(16, 26),
+    bodyMedium = type(14, 22),
+    bodySmall = type(13, 20),
+    labelLarge = type(14, 20, FontWeight.Medium),
+    labelMedium = type(12, 18, FontWeight.Medium),
+    labelSmall = type(11, 16, FontWeight.Medium),
 )

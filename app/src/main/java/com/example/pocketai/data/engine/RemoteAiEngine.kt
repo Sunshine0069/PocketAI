@@ -7,8 +7,12 @@ import com.example.pocketai.model.AiEngineType
 import com.example.pocketai.model.AiError
 import com.example.pocketai.model.AiErrorKind
 import com.example.pocketai.model.AiException
+import com.example.pocketai.model.AppSettings
 import com.example.pocketai.model.ChatMessage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 
 class RemoteAiEngine(
     private val cloudApiClient: CloudApiClient,
@@ -16,7 +20,18 @@ class RemoteAiEngine(
 ) : AiEngine {
     override val type: AiEngineType = AiEngineType.REMOTE
 
-    override suspend fun generate(messages: List<ChatMessage>): String {
+    override suspend fun generate(messages: List<ChatMessage>): String =
+        withCredentials { settings, key ->
+            cloudApiClient.complete(settings.baseUrl, settings.modelName, key, messages)
+        }
+
+    override fun stream(messages: List<ChatMessage>): Flow<String> = flow {
+        withCredentials { settings, key ->
+            emitAll(cloudApiClient.stream(settings.baseUrl, settings.modelName, key, messages))
+        }
+    }
+
+    private suspend fun <T> withCredentials(block: suspend (AppSettings, String) -> T): T {
         val settings = settingsRepository.settings.first()
         if (settings.baseUrl.isBlank() || settings.modelName.isBlank()) {
             throw AiException(AiError(AiErrorKind.INVALID_CONFIGURATION))
@@ -24,11 +39,6 @@ class RemoteAiEngine(
         val apiKey = settingsRepository.readApiKey()
             ?: throw AiException(AiError(AiErrorKind.MISSING_API_KEY))
 
-        return cloudApiClient.complete(
-            baseUrl = settings.baseUrl,
-            model = settings.modelName,
-            apiKey = apiKey,
-            messages = messages,
-        )
+        return block(settings, apiKey)
     }
 }

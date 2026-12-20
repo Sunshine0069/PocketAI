@@ -1,6 +1,7 @@
 package com.example.pocketai
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import com.example.pocketai.data.engine.AiEngineProvider
 import com.example.pocketai.data.engine.LocalAiEngine
@@ -10,7 +11,11 @@ import com.example.pocketai.data.model.LocalModelRepositoryImpl
 import com.example.pocketai.data.local.secureApiKeyDataStore
 import com.example.pocketai.data.local.settingsDataStore
 import com.example.pocketai.data.network.CloudApiClient
+import com.example.pocketai.data.network.QwenSpeechClient
+import com.example.pocketai.data.repository.VoiceProfileRepository
+import com.example.pocketai.data.voice.ReplySpeaker
 import com.example.pocketai.data.repository.ChatRepositoryImpl
+import com.example.pocketai.data.repository.MemoryRepository
 import com.example.pocketai.data.repository.SettingsRepositoryImpl
 import com.example.pocketai.data.security.SecureApiKeyStore
 import com.example.pocketai.data.voice.TextToSpeechSpeaker
@@ -63,10 +68,17 @@ class AppContainer(context: Context) {
         )
     }
 
+    private val localEngineCache = LocalAiEngine.createCache(File(applicationContext.cacheDir, "litert-lm"))
+
+    fun releaseLocalEngine() {
+        localEngineCache.releaseWhenIdle()
+    }
+
     val localModelRepository: LocalModelRepository by lazy {
         LocalModelRepositoryImpl(
             context = applicationContext,
             downloadClient = modelDownloadClient,
+            engineCache = localEngineCache,
             spec = LocalModelSpec.DEFAULT,
         )
     }
@@ -78,7 +90,7 @@ class AppContainer(context: Context) {
         )
         val localAiEngine = LocalAiEngine(
             modelRepository = localModelRepository,
-            cacheDir = File(applicationContext.cacheDir, "litert-lm"),
+            engineCache = localEngineCache,
         )
         AiEngineProvider(
             engines = mapOf(
@@ -91,12 +103,19 @@ class AppContainer(context: Context) {
     val engineAvailability: AiEngineAvailability
         get() = engineProvider
 
+    internal val memoryRepository by lazy {
+        MemoryRepository(PreferenceDataStoreFactory.create {
+            File(applicationContext.noBackupFilesDir, "memory.preferences_pb")
+        })
+    }
+
     val chatRepository: ChatRepository by lazy {
         ChatRepositoryImpl(
             chatDao = chatDatabase.chatDao(),
             settingsRepository = settingsRepository,
             engineProvider = engineProvider,
             promptBuilder = PromptBuilder(),
+            memories = memoryRepository,
         )
     }
 
@@ -104,9 +123,18 @@ class AppContainer(context: Context) {
         return VoiceRecognizer(applicationContext)
     }
 
-    fun createTextToSpeechSpeaker(): TextToSpeechSpeaker {
-        return TextToSpeechSpeaker(applicationContext)
+    internal val voiceProfiles by lazy {
+        VoiceProfileRepository(
+            applicationContext.settingsDataStore,
+            SecureApiKeyStore(applicationContext.secureApiKeyDataStore, forSpeech = true),
+        )
     }
+
+    internal fun createReplySpeaker() = ReplySpeaker(
+        voiceProfiles,
+        TextToSpeechSpeaker(applicationContext),
+        QwenSpeechClient(okHttpClient),
+    )
 
     private companion object {
         const val DATABASE_NAME = "pocketai.db"

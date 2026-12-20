@@ -1,11 +1,22 @@
 package com.example.pocketai.ui.chat
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.PersistableBundle
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +40,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,13 +59,18 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -69,12 +89,19 @@ import com.example.pocketai.model.ChatRole
 import com.example.pocketai.model.ConversationSummary
 import com.example.pocketai.model.VoiceInputError
 import com.example.pocketai.model.VoiceOutputError
+import com.example.pocketai.ui.Glyph
+import com.example.pocketai.ui.PocketAction
+import com.example.pocketai.ui.PocketMark
 import com.example.pocketai.ui.theme.PocketaiTheme
 import com.example.pocketai.viewmodel.ChatUiState
 import com.example.pocketai.viewmodel.ChatViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 @Suppress("DEPRECATION")
 @Composable
@@ -82,6 +109,7 @@ fun ChatRoute(
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit = {},
     viewModel: ChatViewModel = viewModel(),
+    onOpenVoiceChat: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -135,13 +163,40 @@ fun ChatRoute(
         }
     }
 
+    if (uiState.pendingCloudAction != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissCloudRequest,
+            title = { Text(stringResource(R.string.chat_cloud_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.chat_cloud_body))
+                    TextButton(onClick = viewModel::startNewChatWithDraft) {
+                        Text(stringResource(R.string.chat_cloud_new))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmCloudRequest) {
+                    Text(stringResource(R.string.chat_cloud_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissCloudRequest) {
+                    Text(stringResource(R.string.chat_history_delete_cancel))
+                }
+            },
+        )
+    }
+
     ChatScreen(
         state = uiState,
         onInputChange = viewModel::onInputChange,
         onSend = viewModel::sendMessage,
+        onRepeatReply = viewModel::repeatLastReply,
         onStop = viewModel::stopGeneration,
         onNewConversation = viewModel::startNewConversation,
         onOpenSettings = onOpenSettings,
+        onOpenVoiceChat = onOpenVoiceChat,
         onDismissError = viewModel::dismissError,
         onMicrophoneClick = onMicrophoneClick,
         onCancelVoiceInput = viewModel::cancelVoiceInput,
@@ -177,6 +232,8 @@ fun ChatScreen(
     onDeleteConversation: (String) -> Unit = {},
     onRetryLoadConversations: () -> Unit = {},
     onDismissConversationError: () -> Unit = {},
+    onRepeatReply: () -> Unit = {},
+    onOpenVoiceChat: () -> Unit = {},
 ) {
     BackHandler(enabled = state.showConversationList) {
         onCloseConversationList()
@@ -212,12 +269,14 @@ fun ChatScreen(
                 value = state.input,
                 canSend = state.canSend,
                 isGenerating = state.isGenerating,
+                showPlayback = state.hasPlayback && !state.isGenerating,
                 isListening = state.isListening,
                 voiceEnabled = !state.isGenerating && !state.isLoadingHistory,
                 onValueChange = onInputChange,
                 onSend = onSend,
                 onStop = onStop,
                 onMicrophoneClick = onMicrophoneClick,
+                onOpenVoiceChat = onOpenVoiceChat,
                 onCancelVoiceInput = onCancelVoiceInput,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -251,6 +310,8 @@ fun ChatScreen(
 
                 state.messages.isEmpty() -> {
                     EmptyChatState(
+                        showSuggestions = state.input.isBlank() && !state.isListening,
+                        onSuggestion = onInputChange,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -260,6 +321,11 @@ fun ChatScreen(
                 else -> {
                     MessageList(
                         messages = state.messages,
+                        pendingReply = state.pendingReply,
+                        onRepeatReply = onRepeatReply.takeIf {
+                            !state.isListening && state.isSelectedEngineAvailable && !state.isGenerating
+                        },
+                        isGenerating = state.isGenerating,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -306,35 +372,32 @@ private fun ChatTopBar(
         )
     }
     TopAppBar(
-        navigationIcon = {
-            TextButton(onClick = onOpenConversationList) {
-                Text(text = stringResource(R.string.chat_history))
-            }
-        },
+        navigationIcon = { PocketAction(Glyph.History, R.string.chat_history, onOpenConversationList) },
         title = {
             Column {
                 Text(
-                    text = stringResource(R.string.chat_title),
+                    stringResource(R.string.chat_title),
                     style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
                 )
-                Text(
-                    text = engineLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isSelectedEngineAvailable) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val tint = if (isSelectedEngineAvailable) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.error
+                    Box(Modifier.size(7.dp).background(tint, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        engineLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         },
         actions = {
-            TextButton(onClick = onOpenSettings) {
-                Text(text = stringResource(R.string.chat_settings))
-            }
-            TextButton(onClick = onNewConversation) {
-                Text(text = stringResource(R.string.chat_new_conversation))
-            }
+            PocketAction(Glyph.NewChat, R.string.chat_new_conversation, onNewConversation)
+            PocketAction(Glyph.Settings, R.string.chat_settings, onOpenSettings)
         },
     )
 }
@@ -363,18 +426,14 @@ private fun ConversationHistoryScreen(
                         style = MaterialTheme.typography.titleLarge,
                     )
                 },
-                navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text(text = stringResource(R.string.chat_history_back))
-                    }
-                },
+                navigationIcon = { PocketAction(Glyph.Back, R.string.chat_history_back, onBack) },
                 actions = {
-                    TextButton(
-                        onClick = onNewConversation,
+                    PocketAction(
+                        Glyph.NewChat,
+                        R.string.chat_new_conversation,
+                        onNewConversation,
                         enabled = state.deletingConversationId == null,
-                    ) {
-                        Text(text = stringResource(R.string.chat_new_conversation))
-                    }
+                    )
                 },
             )
         },
@@ -409,6 +468,18 @@ private fun ConversationHistoryScreen(
                 }
 
                 else -> {
+                    val groups = remember(state.conversations) {
+                        val today = LocalDate.now()
+                        val yesterday = today.minusDays(1)
+                        val zone = ZoneId.systemDefault()
+                        state.conversations.groupBy {
+                            when (Instant.ofEpochMilli(it.updatedAtMillis).atZone(zone).toLocalDate()) {
+                                today -> R.string.chat_history_today
+                                yesterday -> R.string.chat_history_yesterday
+                                else -> R.string.chat_history_earlier
+                            }
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -416,18 +487,29 @@ private fun ConversationHistoryScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(
-                            items = state.conversations,
-                            key = { it.id },
-                        ) { conversation ->
-                            ConversationHistoryItem(
-                                conversation = conversation,
-                                isCurrent = conversation.id == state.currentConversationId,
-                                isDeleting = conversation.id == state.deletingConversationId,
-                                deleteEnabled = state.deletingConversationId == null,
-                                onClick = { onSelectConversation(conversation.id) },
-                                onDeleteClick = { pendingDelete = conversation },
-                            )
+                        groups.forEach { (label, conversations) ->
+                            item(key = label, contentType = "day") {
+                                Text(
+                                    stringResource(label),
+                                    modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            items(
+                                items = conversations,
+                                contentType = { "conversation" },
+                                key = { it.id },
+                            ) { conversation ->
+                                ConversationHistoryItem(
+                                    conversation = conversation,
+                                    isCurrent = conversation.id == state.currentConversationId,
+                                    isDeleting = conversation.id == state.deletingConversationId,
+                                    deleteEnabled = state.deletingConversationId == null,
+                                    onClick = { onSelectConversation(conversation.id) },
+                                    onDeleteClick = { pendingDelete = conversation },
+                                )
+                            }
                         }
                     }
                 }
@@ -475,6 +557,8 @@ private fun EmptyConversationHistory(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        PocketMark(Modifier.size(80.dp))
+        Spacer(Modifier.height(18.dp))
         Text(
             text = stringResource(R.string.chat_history_empty_title),
             style = MaterialTheme.typography.titleLarge,
@@ -499,85 +583,52 @@ private fun ConversationHistoryItem(
     onClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
-    val containerColor = if (isCurrent) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val contentColor = if (isCurrent) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                enabled = deleteEnabled && !isDeleting,
-                onClick = onClick,
-            ),
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        contentColor = contentColor,
+        onClick = onClick,
+        enabled = deleteEnabled && !isDeleting,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (isCurrent) colors.primaryContainer else colors.surfaceContainerLowest,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, if (isCurrent) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
     ) {
         Row(
-            modifier = Modifier.padding(
-                start = 16.dp,
-                top = 12.dp,
-                bottom = 12.dp,
-                end = 4.dp,
-            ),
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            Icon(Glyph.Chat.vector, null, Modifier.size(20.dp), if (isCurrent) colors.primary else colors.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = conversation.title.ifBlank { stringResource(R.string.chat_history_untitled) },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = conversation.title.ifBlank {
-                            stringResource(R.string.chat_history_untitled)
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        text = remember(conversation.updatedAtMillis) { formatConversationTime(conversation.updatedAtMillis) },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
                     )
                     if (isCurrent) {
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.chat_history_current),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            stringResource(R.string.chat_history_current),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = formatConversationTime(conversation.updatedAtMillis),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.75f),
-                )
             }
-            TextButton(
-                onClick = onDeleteClick,
-                enabled = deleteEnabled && !isDeleting,
-            ) {
-                if (isDeleting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.chat_history_delete),
-                        color = if (deleteEnabled) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        },
-                    )
+            if (isDeleting) {
+                Box(Modifier.size(48.dp), Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
+            } else {
+                PocketAction(Glyph.Delete, R.string.chat_history_delete, onDeleteClick, deleteEnabled)
             }
         }
     }
@@ -627,7 +678,9 @@ private fun ConversationErrorBanner(
 }
 
 private fun formatConversationTime(millis: Long): String {
-    return SimpleDateFormat("M月d日 HH:mm", Locale.getDefault()).format(Date(millis))
+    val time = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
+    val pattern = if (time.year == LocalDate.now().year) "M月d日 HH:mm" else "yyyy/M/d HH:mm"
+    return time.format(DateTimeFormatter.ofPattern(pattern))
 }
 
 @Composable
@@ -667,83 +720,188 @@ private fun EngineUnavailableBanner(
 }
 
 @Composable
-private fun EmptyChatState(modifier: Modifier = Modifier) {
+private fun EmptyChatState(
+    showSuggestions: Boolean,
+    onSuggestion: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.padding(horizontal = 32.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            modifier = Modifier.size(72.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.chat_ai_badge),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
+        PocketMark()
+        Spacer(Modifier.height(20.dp))
         Text(
-            text = stringResource(R.string.chat_empty_title),
+            stringResource(R.string.chat_empty_title),
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = stringResource(R.string.chat_empty_subtitle),
+            stringResource(if (showSuggestions) R.string.chat_empty_subtitle else R.string.chat_empty_draft),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        if (showSuggestions) {
+            Spacer(Modifier.height(28.dp))
+            Column(
+                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PromptSuggestion(Glyph.Idea, R.string.chat_prompt_idea, onSuggestion)
+                PromptSuggestion(Glyph.Calendar, R.string.chat_prompt_plan, onSuggestion)
+                PromptSuggestion(Glyph.Pen, R.string.chat_prompt_write, onSuggestion)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromptSuggestion(icon: Glyph, textRes: Int, onSelect: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val text = stringResource(textRes)
+    val (background, tint) = when (icon) {
+        Glyph.Idea -> colors.secondaryContainer to colors.onSecondaryContainer
+        Glyph.Pen -> colors.tertiaryContainer to colors.onTertiaryContainer
+        else -> colors.primaryContainer to colors.primary
+    }
+    Surface(
+        onClick = { onSelect(text) },
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLowest,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(36.dp).background(background, MaterialTheme.shapes.extraSmall), Alignment.Center) {
+                Icon(icon.vector, null, Modifier.size(20.dp), tint)
+            }
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Icon(Glyph.Forward.vector, null, Modifier.size(18.dp), colors.onSurfaceVariant)
+        }
     }
 }
 
 @Composable
 private fun MessageList(
     messages: List<ChatMessage>,
+    pendingReply: ChatMessage?,
+    onRepeatReply: (() -> Unit)?,
+    isGenerating: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    // Keep the same reading position when the first delta arrives or the draft is saved.
+    val turnId = messages.lastOrNull { it.role == ChatRole.USER }?.id
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    var following by remember(turnId) { mutableStateOf(true) }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(turnId, dragged, following) {
+        if (dragged) {
+            following = false
+            return@LaunchedEffect
+        }
+        if (!following) {
+            snapshotFlow { listState.canScrollForward }.first { !it }
+            following = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.layoutInfo }.collect { layout ->
+            val last = layout.visibleItemsInfo.lastOrNull() ?: return@collect
+            if (!listState.canScrollForward || listState.isScrollInProgress) return@collect
+            val target = layout.totalItemsCount - 1
+            if (last.index < target) {
+                listState.scrollToItem(target)
+            } else {
+                // A single answer can grow taller than the viewport.
+                val overflow = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
+                if (overflow > 0) listState.scrollBy(overflow.toFloat())
+            }
         }
     }
 
-    LazyColumn(
-        modifier = modifier,
-        state = listState,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(
-            items = messages,
-            key = { it.id },
-        ) { message ->
-            ChatMessageBubble(message = message)
+    Box(modifier = modifier) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(
+                items = messages,
+                key = { it.id },
+                contentType = { it.role },
+            ) { message ->
+                ChatMessageBubble(
+                    message = message,
+                    onRepeat = onRepeatReply?.takeIf { message.id == messages.last().id },
+                )
+            }
+            if (pendingReply != null) {
+                item(key = pendingReply.id, contentType = ChatRole.ASSISTANT) {
+                    Column {
+                        ChatMessageBubble(message = pendingReply, renderMarkdown = false)
+                        if (!isGenerating) {
+                            Text(
+                                text = stringResource(R.string.chat_partial_reply),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            if (onRepeatReply != null && messages.isNotEmpty()) {
+                item(key = "reply-action", contentType = "action") {
+                    TextButton(onClick = onRepeatReply) {
+                        Icon(Glyph.Refresh.vector, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        val label = if (messages.last().role == ChatRole.USER) {
+                            R.string.chat_retry_reply
+                        } else {
+                            R.string.chat_regenerate
+                        }
+                        Text(stringResource(label))
+                    }
+                }
+            }
+        }
+        if (!following && !dragged) {
+            Button(
+                onClick = { following = true },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            ) {
+                Text(stringResource(R.string.chat_jump_to_latest))
+            }
         }
     }
 }
 
 @Composable
-private fun ChatMessageBubble(message: ChatMessage) {
+private fun ChatMessageBubble(
+    message: ChatMessage,
+    onRepeat: (() -> Unit)? = null,
+    renderMarkdown: Boolean = true,
+) {
+    val context = LocalContext.current
+    var showActions by remember(message.id) { mutableStateOf(false) }
+    val actionsLabel = stringResource(R.string.chat_actions)
     val isUser = message.role == ChatRole.USER
     val bubbleColor = when (message.role) {
         ChatRole.USER -> MaterialTheme.colorScheme.primary
-        ChatRole.ASSISTANT -> MaterialTheme.colorScheme.surfaceVariant
+        ChatRole.ASSISTANT -> MaterialTheme.colorScheme.surfaceContainerLowest
         ChatRole.SYSTEM -> MaterialTheme.colorScheme.secondaryContainer
     }
     val contentColor = when (message.role) {
         ChatRole.USER -> MaterialTheme.colorScheme.onPrimary
-        ChatRole.ASSISTANT -> MaterialTheme.colorScheme.onSurfaceVariant
+        ChatRole.ASSISTANT -> MaterialTheme.colorScheme.onSurface
         ChatRole.SYSTEM -> MaterialTheme.colorScheme.onSecondaryContainer
     }
     val bubbleShape = if (isUser) {
@@ -763,22 +921,78 @@ private fun ChatMessageBubble(message: ChatMessage) {
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(
+            start = if (isUser) 36.dp else 0.dp,
+            end = if (isUser) 0.dp else 16.dp,
+        ),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
     ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 320.dp),
-            shape = bubbleShape,
-            color = bubbleColor,
-            contentColor = contentColor,
-        ) {
-            Text(
-                text = message.content,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                color = contentColor,
-            )
+        Box {
+            Surface(
+                modifier = Modifier.widthIn(max = 520.dp),
+                border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = bubbleShape,
+                color = bubbleColor,
+                contentColor = contentColor,
+            ) {
+                Text(
+                    text = if (renderMarkdown && message.role == ChatRole.ASSISTANT) {
+                        formattedReply(message.content)
+                    } else {
+                        AnnotatedString(message.content)
+                    },
+                    modifier = Modifier.combinedClickable(
+                        onClickLabel = actionsLabel,
+                        onLongClickLabel = actionsLabel,
+                        onClick = { showActions = true },
+                        onLongClick = { showActions = true },
+                    ).padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = contentColor,
+                )
+            }
+            DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_copy)) },
+                    onClick = {
+                        showActions = false
+                        val clip = ClipData.newPlainText("PocketAI", message.content)
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                    },
+                )
+                if (onRepeat != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(stringResource(if (isUser) R.string.chat_retry_reply else R.string.chat_regenerate))
+                        },
+                        onClick = {
+                            showActions = false
+                            onRepeat()
+                        },
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun formattedReply(source: String): AnnotatedString {
+    val background = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.10f)
+    return key(source, background) {
+        val result by produceState(AnnotatedString(source)) {
+            value = withContext(Dispatchers.Default) {
+                try {
+                    markdownText(source, background)
+                } catch (_: RuntimeException) {
+                    AnnotatedString(source)
+                }
+            }
+        }
+        result
     }
 }
 
@@ -787,22 +1001,28 @@ private fun ChatInputBar(
     value: String,
     canSend: Boolean,
     isGenerating: Boolean,
+    showPlayback: Boolean,
     isListening: Boolean,
     voiceEnabled: Boolean,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onMicrophoneClick: () -> Unit,
+    onOpenVoiceChat: () -> Unit,
     onCancelVoiceInput: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfaceContainerLowest,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, if (isListening) colors.primary else colors.outlineVariant),
+        shadowElevation = 2.dp,
     ) {
         Column {
-            if (isListening) {
+            if (isListening || showPlayback) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -810,64 +1030,74 @@ private fun ChatInputBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.chat_voice_listening),
+                        text = stringResource(if (isListening) R.string.chat_voice_listening else R.string.chat_playback),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    TextButton(onClick = onCancelVoiceInput) {
-                        Text(text = stringResource(R.string.chat_voice_cancel))
+                    TextButton(onClick = if (isListening) onCancelVoiceInput else onStop) {
+                        Text(stringResource(if (isListening) R.string.chat_voice_cancel else R.string.chat_stop_playback))
                     }
                 }
             }
 
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(5.dp),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
+                IconButton(
+                    enabled = isListening || voiceEnabled,
+                    onClick = onMicrophoneClick,
+                ) {
+                    Icon(
+                        if (isListening) Glyph.Done.vector else Glyph.Mic.vector,
+                        stringResource(if (isListening) R.string.chat_voice_finish else R.string.chat_voice_input),
+                    )
+                }
+                BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     modifier = Modifier.weight(1f),
                     enabled = !isListening,
-                    placeholder = {
-                        Text(text = stringResource(R.string.chat_input_placeholder))
-                    },
                     maxLines = 5,
-                    shape = RoundedCornerShape(20.dp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    decorationBox = { field ->
+                        Box(Modifier.fillMaxWidth().padding(vertical = 11.dp, horizontal = 4.dp)) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.chat_input_placeholder),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            field()
+                        }
+                    },
                 )
-                OutlinedButton(
-                    onClick = onMicrophoneClick,
-                    enabled = isListening || voiceEnabled,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(56.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (isListening) {
-                                R.string.chat_voice_finish
-                            } else {
-                                R.string.chat_voice_input
-                            },
-                        ),
+                IconButton(onClick = onOpenVoiceChat, enabled = voiceEnabled && !isListening) {
+                    Icon(
+                        Glyph.Headphones.vector,
+                        stringResource(R.string.voice_chat_title),
+                        tint = if (voiceEnabled && !isListening) colors.primary
+                            else colors.onSurface.copy(alpha = 0.38f),
                     )
                 }
-                if (isGenerating) {
-                    OutlinedButton(
-                        onClick = onStop,
-                        modifier = Modifier.height(56.dp),
-                    ) {
-                        Text(text = stringResource(R.string.chat_stop))
-                    }
-                } else {
-                    Button(
-                        onClick = onSend,
-                        enabled = canSend,
-                        modifier = Modifier.height(56.dp),
-                    ) {
-                        Text(text = stringResource(R.string.chat_send))
-                    }
+                FilledIconButton(
+                    onClick = if (isGenerating) onStop else onSend,
+                    enabled = isGenerating || canSend,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        disabledContainerColor = colors.surfaceContainerHigh,
+                        disabledContentColor = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                    ),
+                ) {
+                    Icon(
+                        if (isGenerating) Glyph.Stop.vector else Glyph.Send.vector,
+                        stringResource(if (isGenerating) R.string.chat_stop else R.string.chat_send),
+                        modifier = Modifier.size(if (isGenerating) 18.dp else 23.dp),
+                    )
                 }
             }
         }
@@ -945,7 +1175,7 @@ private fun ErrorBanner(
 }
 
 @Composable
-private fun aiErrorMessage(error: AiError): String = when (error.kind) {
+internal fun aiErrorMessage(error: AiError): String = when (error.kind) {
     AiErrorKind.MISSING_API_KEY -> stringResource(R.string.chat_error_missing_api_key)
     AiErrorKind.INVALID_CONFIGURATION -> stringResource(R.string.chat_error_invalid_configuration)
     AiErrorKind.NETWORK -> stringResource(R.string.chat_error_network)
@@ -971,7 +1201,7 @@ private fun aiErrorMessage(error: AiError): String = when (error.kind) {
 }
 
 @Composable
-private fun voiceErrorMessage(error: VoiceInputError): String = when (error) {
+internal fun voiceErrorMessage(error: VoiceInputError): String = when (error) {
     VoiceInputError.NOT_AVAILABLE -> stringResource(R.string.chat_voice_error_not_available)
     VoiceInputError.PERMISSION_DENIED -> stringResource(R.string.chat_voice_error_permission_denied)
     VoiceInputError.NO_MATCH -> stringResource(R.string.chat_voice_error_no_match)
@@ -983,7 +1213,11 @@ private fun voiceErrorMessage(error: VoiceInputError): String = when (error) {
 }
 
 @Composable
-private fun speechErrorMessage(error: VoiceOutputError): String = when (error) {
+internal fun speechErrorMessage(error: VoiceOutputError): String = when (error) {
+    VoiceOutputError.CLOUD_KEY -> stringResource(R.string.voice_key_error)
+    VoiceOutputError.CLOUD_LIMIT -> stringResource(R.string.voice_limit_error)
+    VoiceOutputError.CLOUD_NETWORK -> stringResource(R.string.voice_network_error)
+    VoiceOutputError.CLOUD_FAILED -> stringResource(R.string.voice_cloud_error)
     VoiceOutputError.NOT_AVAILABLE -> stringResource(R.string.chat_speech_error_not_available)
     VoiceOutputError.LANGUAGE_UNAVAILABLE -> stringResource(
         R.string.chat_speech_error_language_unavailable,
@@ -1028,6 +1262,7 @@ private val previewMessages = listOf(
     ),
 )
 
+@Preview(name = "会话历史 · 小屏", device = "spec:width=340dp,height=700dp,dpi=160")
 @Preview(name = "会话历史", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun ConversationHistoryPreview() {
@@ -1079,6 +1314,7 @@ private fun LocalModelUnavailablePreview() {
     }
 }
 
+@Preview(name = "空对话 · 小屏", device = "spec:width=360dp,height=760dp,dpi=160")
 @Preview(name = "空对话", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun EmptyChatPreview() {
@@ -1093,6 +1329,7 @@ private fun EmptyChatPreview() {
     }
 }
 
+@Preview(name = "聊天记录 · 深色", device = "spec:width=360dp,height=740dp,dpi=160", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
 @Preview(name = "聊天记录", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun ConversationPreview() {
@@ -1102,6 +1339,20 @@ private fun ConversationPreview() {
                 messages = previewMessages,
                 input = "可以再举一个例子吗？",
             ),
+            onInputChange = {},
+            onSend = {},
+            onStop = {},
+            onNewConversation = {},
+        )
+    }
+}
+
+@Preview(name = "朗读中", device = "spec:width=320dp,height=640dp,dpi=160")
+@Composable
+private fun ChatPlaybackPreview() {
+    PocketaiTheme {
+        ChatScreen(
+            state = ChatUiState(messages = previewMessages, hasPlayback = true, autoSpeak = true),
             onInputChange = {},
             onSend = {},
             onStop = {},
@@ -1144,6 +1395,7 @@ private fun SpeechErrorPreview() {
     }
 }
 
+@Preview(name = "语音输入中 · 深色", device = "spec:width=320dp,height=640dp,dpi=160", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
 @Preview(name = "语音输入中", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun VoiceListeningPreview() {

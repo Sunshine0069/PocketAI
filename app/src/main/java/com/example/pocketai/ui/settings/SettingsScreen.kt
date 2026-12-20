@@ -2,7 +2,13 @@ package com.example.pocketai.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,7 +22,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,8 +63,12 @@ import com.example.pocketai.model.AppSettings
 import com.example.pocketai.model.InstalledLocalModel
 import com.example.pocketai.model.LocalModelSpec
 import com.example.pocketai.model.LocalModelState
+import com.example.pocketai.model.PersonalMemory
+import com.example.pocketai.ui.Glyph
+import com.example.pocketai.ui.PocketAction
 import com.example.pocketai.ui.theme.PocketaiTheme
 import com.example.pocketai.viewmodel.LocalModelOperation
+import com.example.pocketai.viewmodel.MemoryState
 import com.example.pocketai.viewmodel.SettingsNotice
 import com.example.pocketai.viewmodel.SettingsUiState
 import com.example.pocketai.viewmodel.SettingsViewModel
@@ -83,6 +96,8 @@ fun SettingsRoute(
         onModelNameChange = viewModel::onModelNameChange,
         onEngineChange = viewModel::onEngineChange,
         onAutoSpeakChange = viewModel::onAutoSpeakChange,
+        voiceOptions = { VoiceOptionsRoute() },
+        memoryOptions = { MemoryOptionsRoute() },
         onApiKeyChange = viewModel::onApiKeyChange,
         onSaveSettings = viewModel::saveGeneralSettings,
         onSaveApiKey = viewModel::saveApiKey,
@@ -112,11 +127,51 @@ fun SettingsScreen(
     onCancelLocalModelOperation: () -> Unit = {},
     onDeleteLocalModel: () -> Unit = {},
     modifier: Modifier = Modifier,
+    voiceOptions: @Composable () -> Unit = {},
+    memoryOptions: @Composable () -> Unit = {
+        MemoryOptions(MemoryState(memory = PersonalMemory())) {}
+    },
 ) {
+    var confirmRemoval by remember { mutableStateOf<Removal?>(null) }
+    confirmRemoval?.let { target ->
+        val model = target == Removal.MODEL
+        AlertDialog(
+            onDismissRequest = { confirmRemoval = null },
+            title = { Text(stringResource(if (model) R.string.settings_confirm_delete else R.string.settings_confirm_clear)) },
+            text = { Text(stringResource(if (model) R.string.settings_delete_reason else R.string.settings_clear_reason)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isSaving && !state.isLocalModelBusy,
+                    onClick = {
+                        confirmRemoval = null
+                        if (model) onDeleteLocalModel() else onClearApiKey()
+                    },
+                ) {
+                    Text(
+                        stringResource(if (model) R.string.settings_local_model_delete else R.string.settings_clear_api_key),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoval = null }) {
+                    Text(stringResource(R.string.settings_local_model_cancel))
+                }
+            },
+        )
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
-            SettingsTopBar(onNavigateBack = onNavigateBack)
+            Column {
+                SettingsTopBar(
+                    onNavigateBack = onNavigateBack,
+                    onSave = onSaveSettings,
+                    canSave = !state.isLoading && !state.isSaving && !state.isLocalModelBusy,
+                )
+                state.notice?.let { SettingsNoticeMessage(it) }
+                if (state.isSaving) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
         },
     ) { innerPadding ->
         if (state.isLoading) {
@@ -138,38 +193,7 @@ fun SettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                state.notice?.let { notice ->
-                    SettingsNoticeMessage(notice = notice)
-                }
-                if (state.isSaving) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-
-                SettingsSection(title = stringResource(R.string.settings_model_section)) {
-                    OutlinedTextField(
-                        value = state.baseUrl,
-                        onValueChange = onBaseUrlChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !state.isSaving,
-                        label = {
-                            Text(text = stringResource(R.string.settings_base_url_label))
-                        },
-                        supportingText = {
-                            Text(text = stringResource(R.string.settings_base_url_hint))
-                        },
-                        singleLine = true,
-                    )
-                    ModelNameDropdown(
-                        selectedModel = state.modelName,
-                        enabled = !state.isSaving,
-                        onModelSelected = onModelNameChange,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Text(
-                        text = stringResource(R.string.settings_engine_label),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                SettingsSection(Glyph.Settings, stringResource(R.string.settings_engine_label)) {
                     val remoteAvailable = AiEngineType.REMOTE in state.availableEngines
                     val localAvailable = AiEngineType.LOCAL in state.availableEngines
                     EngineOption(
@@ -199,30 +223,33 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
+                }
 
+                SettingsSection(Glyph.Idea, stringResource(R.string.memory_title)) {
+                    memoryOptions()
+                }
+
+                SettingsSection(Glyph.Sound, stringResource(R.string.settings_voice_group)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_auto_speak_label),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = state.autoSpeak,
-                            onCheckedChange = onAutoSpeakChange,
+                        modifier = Modifier.fillMaxWidth().toggleable(
+                            value = state.autoSpeak,
                             enabled = !state.isSaving,
-                        )
-                    }
-
-                    Button(
-                        onClick = onSaveSettings,
-                        enabled = !state.isSaving && !state.isLocalModelBusy,
-                        modifier = Modifier.fillMaxWidth(),
+                            role = Role.Switch,
+                            onValueChange = onAutoSpeakChange,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(text = stringResource(R.string.settings_save))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.settings_auto_speak_label))
+                            Text(
+                                stringResource(R.string.settings_voice_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = state.autoSpeak, onCheckedChange = null, enabled = !state.isSaving)
                     }
+                    voiceOptions()
                 }
 
                 LocalModelSection(
@@ -230,10 +257,32 @@ fun SettingsScreen(
                     onPickModelFile = onPickLocalModelFile,
                     onDownloadModel = onDownloadLocalModel,
                     onCancelOperation = onCancelLocalModelOperation,
-                    onDeleteModel = onDeleteLocalModel,
+                    onDeleteModel = { confirmRemoval = Removal.MODEL },
                 )
 
-                SettingsSection(title = stringResource(R.string.settings_api_key_section)) {
+                SettingsSection(Glyph.Cloud, stringResource(R.string.settings_cloud_config)) {
+                    OutlinedTextField(
+                        value = state.baseUrl,
+                        onValueChange = onBaseUrlChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isSaving,
+                        label = {
+                            Text(text = stringResource(R.string.settings_base_url_label))
+                        },
+                        supportingText = {
+                            Text(text = stringResource(R.string.settings_base_url_hint))
+                        },
+                        singleLine = true,
+                    )
+                    ModelNameDropdown(
+                        selectedModel = state.modelName,
+                        enabled = !state.isSaving,
+                        onModelSelected = onModelNameChange,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                SettingsSection(Glyph.Key, stringResource(R.string.settings_api_key_section)) {
                     Text(
                         text = stringResource(
                             if (state.hasApiKey) {
@@ -269,6 +318,7 @@ fun SettingsScreen(
                             )
                         },
                         singleLine = true,
+                        supportingText = { Text(stringResource(R.string.settings_key_save_hint)) },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
@@ -279,14 +329,16 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = onSaveApiKey,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             enabled = !state.isSaving && state.apiKeyInput.isNotBlank(),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(text = stringResource(R.string.settings_save_api_key))
                         }
                         OutlinedButton(
-                            onClick = onClearApiKey,
+                            onClick = { confirmRemoval = Removal.KEY },
                             enabled = !state.isSaving && state.hasApiKey,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(text = stringResource(R.string.settings_clear_api_key))
@@ -306,36 +358,54 @@ fun SettingsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsTopBar(onNavigateBack: () -> Unit) {
+private fun SettingsTopBar(onNavigateBack: () -> Unit, onSave: () -> Unit, canSave: Boolean) {
     TopAppBar(
         title = {
-            Text(text = stringResource(R.string.settings_title))
+            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
         },
-        navigationIcon = {
-            TextButton(onClick = onNavigateBack) {
-                Text(text = stringResource(R.string.settings_back))
+        navigationIcon = { PocketAction(Glyph.Back, R.string.settings_back, onNavigateBack) },
+        actions = {
+            Button(
+                onClick = onSave,
+                enabled = canSave,
+                modifier = Modifier.padding(end = 12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+            ) {
+                Text(stringResource(R.string.settings_save))
             }
         },
     )
 }
 
+private enum class Removal { KEY, MODEL }
+
 @Composable
 private fun SettingsSection(
+    icon: Glyph,
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = colors.surfaceContainerLowest,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                content()
-            },
-        )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Icon(icon.vector, null, Modifier.size(21.dp), colors.primary)
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            content()
+        }
     }
 }
 
@@ -348,7 +418,7 @@ private fun LocalModelSection(
     onDeleteModel: () -> Unit,
 ) {
     val spec = LocalModelSpec.DEFAULT
-    SettingsSection(title = stringResource(R.string.settings_local_model_section)) {
+    SettingsSection(Glyph.Phone, stringResource(R.string.settings_local_model_section)) {
         Text(
             text = spec.displayName,
             style = MaterialTheme.typography.titleSmall,
@@ -427,7 +497,12 @@ private fun LocalModelSection(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            val progress = state.localModelProgress
+            if (progress == null) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
             if (operation != LocalModelOperation.DELETING) {
                 OutlinedButton(
                     onClick = onCancelOperation,
@@ -513,13 +588,22 @@ private fun EngineOption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            )
+            .border(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                MaterialTheme.shapes.small,
+            )
             .selectable(
                 selected = selected,
                 enabled = enabled,
                 role = Role.RadioButton,
                 onClick = onClick,
             )
-            .padding(vertical = 4.dp),
+            .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(
@@ -570,16 +654,22 @@ private fun SettingsNoticeMessage(notice: SettingsNotice) {
     }
     Text(
         text = stringResource(messageRes),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (notice.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+            )
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = if (notice.isError) {
-            MaterialTheme.colorScheme.error
+            MaterialTheme.colorScheme.onErrorContainer
         } else {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.onPrimaryContainer
         },
     )
 }
 
+@Preview(name = "设置页面（本地模型已就绪） · 深色", device = "spec:width=360dp,height=800dp,dpi=160", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
 @Preview(name = "设置页面（本地模型已就绪）", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun SettingsLocalModelReadyPreview() {
@@ -660,6 +750,7 @@ private fun SettingsLocalUnavailablePreview() {
 
 private const val MEGABYTE = 1024 * 1024
 
+@Preview(name = "设置页面 · 小屏", device = "spec:width=360dp,height=800dp,dpi=160")
 @Preview(name = "设置页面", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun SettingsPreview() {

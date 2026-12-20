@@ -5,18 +5,18 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import com.example.pocketai.model.VoiceOutputError
 import java.util.Locale
 import java.util.UUID
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.minutes
 
 class TextToSpeechSpeaker(context: Context) {
     private val applicationContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val _errors = MutableSharedFlow<VoiceOutputError>(extraBufferCapacity = 4)
-    val errors: Flow<VoiceOutputError> = _errors.asSharedFlow()
 
     private var textToSpeech: TextToSpeech? = null
     private var isInitializing = false
@@ -25,14 +25,52 @@ class TextToSpeechSpeaker(context: Context) {
     private var pendingText: String? = null
     private var initGeneration: Int = 0
 
-    fun speak(text: String) {
-        if (isDestroyed) {
-            return
+    private var softVoice = false
+    private var conversationAudio = false
+    private var defaultChinese: Voice? = null
+    private var femaleChinese: Voice? = null
+    private var activeUtterance: String? = null
+    private var onRange: ((Int) -> Unit)? = null
+    private var onPlaybackStart: (() -> Unit)? = null
+    private var completion: CompletableDeferred<VoiceOutputError?>? = null
+
+    suspend fun speakAndWait(
+        text: String,
+        soft: Boolean = false,
+        conversation: Boolean = false,
+        onRangeStart: ((Int) -> Unit)? = null,
+        onStart: () -> Unit = {},
+    ): VoiceOutputError? {
+        stop()
+        if (isDestroyed || text.isBlank()) return VoiceOutputError.SYNTHESIS_FAILED
+        softVoice = soft
+        conversationAudio = conversation
+        onRange = onRangeStart
+        onPlaybackStart = onStart
+        val result = CompletableDeferred<VoiceOutputError?>()
+        completion = result
+        try {
+            speak(text)
+            // A disconnected engine may never send its terminal callback.
+            return withTimeout(3.minutes) { result.await() }
+        } catch (_: TimeoutCancellationException) {
+            return VoiceOutputError.SYNTHESIS_FAILED
+        } finally {
+            if (completion === result) stop()
         }
+    }
+
+    private fun finish(error: VoiceOutputError?) {
+        activeUtterance = null
+        onPlaybackStart = null
+        onRange = null
+        val waiting = completion
+        completion = null
+        waiting?.complete(error)
+    }
+
+    private fun speak(text: String) {
         val utterance = text.trim()
-        if (utterance.isEmpty()) {
-            return
-        }
 
         if (isReady) {
             speakNow(utterance)
@@ -46,6 +84,11 @@ class TextToSpeechSpeaker(context: Context) {
     }
 
     fun stop() {
+        activeUtterance = null
+        onPlaybackStart = null
+        onRange = null
+        completion?.cancel()
+        completion = null
         pendingText = null
         if (!isReady) {
             return
@@ -61,6 +104,7 @@ class TextToSpeechSpeaker(context: Context) {
         if (isDestroyed) {
             return
         }
+        stop()
         initGeneration++
         isInitializing = false
         isReady = false
@@ -94,7 +138,7 @@ class TextToSpeechSpeaker(context: Context) {
             textToSpeech = null
             isInitializing = false
             pendingText = null
-            _errors.tryEmit(VoiceOutputError.NOT_AVAILABLE)
+            finish(VoiceOutputError.NOT_AVAILABLE)
         }
     }
 
@@ -105,7 +149,7 @@ class TextToSpeechSpeaker(context: Context) {
         val tts = textToSpeech
         if (status != TextToSpeech.SUCCESS || tts == null) {
             releaseCurrentInstance()
-            _errors.tryEmit(VoiceOutputError.NOT_AVAILABLE)
+            finish(VoiceOutputError.NOT_AVAILABLE)
             return
         }
 
@@ -119,11 +163,35 @@ class TextToSpeechSpeaker(context: Context) {
             languageResult == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
             releaseCurrentInstance()
-            _errors.tryEmit(VoiceOutputError.LANGUAGE_UNAVAILABLE)
+            finish(VoiceOutputError.LANGUAGE_UNAVAILABLE)
             return
         }
 
-        tts.setOnUtteranceProgressListener(utteranceProgressListener)
+        // Voice names are engine-specific. Unknown names keep the engine's Chinese default.
+        defaultChinese = null
+        femaleChinese = null
+        try {
+            defaultChinese = tts.voice
+            femaleChinese = tts.voices.orEmpty()
+                .filter { voice ->
+                    !voice.isNetworkConnectionRequired &&
+                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty() &&
+                        isChineseFemaleVoice(voice.name, voice.locale)
+                }
+                .maxByOrNull { it.quality }
+        } catch (_: RuntimeException) {
+            // Some vendor engines support setLanguage but not voice enumeration.
+        }
+        val registered = try {
+            tts.setOnUtteranceProgressListener(utteranceProgressListener) == TextToSpeech.SUCCESS
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!registered) {
+            releaseCurrentInstance()
+            finish(VoiceOutputError.NOT_AVAILABLE)
+            return
+        }
         isInitializing = false
         isReady = true
         val queuedText = pendingText
@@ -145,7 +213,23 @@ class TextToSpeechSpeaker(context: Context) {
     private fun speakNow(utterance: String) {
         val tts = textToSpeech ?: return
         val utteranceId = UUID.randomUUID().toString()
+        activeUtterance = utteranceId
         val result = try {
+            val selected = if (softVoice) femaleChinese ?: defaultChinese else defaultChinese
+            if (selected != null) {
+                try {
+                    if (selected != tts.voice) tts.setVoice(selected)
+                } catch (_: RuntimeException) {
+                    // A voice pack can be removed while a session is active.
+                }
+            }
+            val attributes = tts.setAudioAttributes(speechAttributes(conversationAudio))
+            if (conversationAudio && attributes != TextToSpeech.SUCCESS) {
+                finish(VoiceOutputError.SYNTHESIS_FAILED)
+                return
+            }
+            tts.setSpeechRate(if (softVoice) 0.95f else 1f)
+            tts.setPitch(if (softVoice) 1.05f else 1f)
             tts.speak(
                 utterance,
                 TextToSpeech.QUEUE_FLUSH,
@@ -156,7 +240,7 @@ class TextToSpeechSpeaker(context: Context) {
             TextToSpeech.ERROR
         }
         if (result == TextToSpeech.ERROR) {
-            _errors.tryEmit(VoiceOutputError.SYNTHESIS_FAILED)
+            finish(VoiceOutputError.SYNTHESIS_FAILED)
         }
     }
 
@@ -174,16 +258,34 @@ class TextToSpeechSpeaker(context: Context) {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     private val utteranceProgressListener = object : UtteranceProgressListener() {
-        override fun onStart(utteranceId: String?) = Unit
-
-        override fun onDone(utteranceId: String?) = Unit
-
-        override fun onError(utteranceId: String?) {
-            _errors.tryEmit(VoiceOutputError.SYNTHESIS_FAILED)
+        override fun onStart(utteranceId: String?) {
+            mainHandler.post {
+                if (utteranceId != null && activeUtterance == utteranceId) {
+                    onPlaybackStart?.invoke()
+                    onPlaybackStart = null
+                }
+            }
         }
 
-        override fun onError(utteranceId: String?, errorCode: Int) {
-            _errors.tryEmit(VoiceOutputError.SYNTHESIS_FAILED)
+        override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+            mainHandler.post {
+                if (utteranceId != null && activeUtterance == utteranceId) onRange?.invoke(start)
+            }
+        }
+
+        override fun onDone(utteranceId: String?) = completed(utteranceId, null)
+
+        override fun onError(utteranceId: String?) =
+            completed(utteranceId, VoiceOutputError.SYNTHESIS_FAILED)
+
+        override fun onError(utteranceId: String?, errorCode: Int) = onError(utteranceId)
+
+        override fun onStop(utteranceId: String?, interrupted: Boolean) = onError(utteranceId)
+
+        private fun completed(id: String?, error: VoiceOutputError?) {
+            mainHandler.post {
+                if (id != null && activeUtterance == id) finish(error)
+            }
         }
     }
 }

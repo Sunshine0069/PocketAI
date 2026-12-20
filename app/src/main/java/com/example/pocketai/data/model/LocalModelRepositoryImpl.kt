@@ -3,6 +3,7 @@ package com.example.pocketai.data.model
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.pocketai.data.engine.LocalEngineCache
 import com.example.pocketai.domain.repository.LocalModelRepository
 import com.example.pocketai.model.InstalledLocalModel
 import com.example.pocketai.model.LocalModelError
@@ -19,8 +20,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
-class LocalModelRepositoryImpl(
+internal class LocalModelRepositoryImpl(
     context: Context,
+    private val engineCache: LocalEngineCache<*>,
     downloadClient: OkHttpClient,
     override val spec: LocalModelSpec = LocalModelSpec.DEFAULT,
     modelsDir: File = File(context.applicationContext.filesDir, MODELS_DIR_NAME),
@@ -42,8 +44,9 @@ class LocalModelRepositoryImpl(
         val newState = if (verified != null) {
             LocalModelState.Ready(verified)
         } else {
-            withContext(Dispatchers.IO) {
+            engineCache.changeModel {
                 installer.delete(spec)
+                _state.value = LocalModelState.NotInstalled
             }
             LocalModelState.NotInstalled
         }
@@ -63,28 +66,32 @@ class LocalModelRepositoryImpl(
         val totalBytes = withContext(Dispatchers.IO) {
             queryContentSize(uri)
         }
-        val result = installer.installFromStream(
-            spec = spec,
-            openSource = {
-                try {
-                    applicationContext.contentResolver.openInputStream(uri)
-                } catch (_: Exception) {
-                    null
-                }
-            },
-            totalBytes = totalBytes,
-            onProgress = onProgress,
-        )
-        if (result is LocalModelInstallResult.Success) {
-            _state.value = LocalModelState.Ready(result.model)
+        install {
+            installer.installFromStream(
+                spec = spec,
+                openSource = {
+                    try {
+                        applicationContext.contentResolver.openInputStream(uri)
+                    } catch (_: Exception) {
+                        null
+                    }
+                },
+                totalBytes = totalBytes,
+                onProgress = onProgress,
+            )
         }
-        result
     }
 
     override suspend fun downloadModel(
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): LocalModelInstallResult = mutex.withLock {
-        val result = downloader.download(spec, onProgress)
+        install { downloader.download(spec, onProgress) }
+    }
+
+    private suspend fun install(
+        operation: suspend () -> LocalModelInstallResult,
+    ): LocalModelInstallResult = engineCache.changeModel {
+        val result = operation()
         if (result is LocalModelInstallResult.Success) {
             _state.value = LocalModelState.Ready(result.model)
         }
@@ -92,13 +99,13 @@ class LocalModelRepositoryImpl(
     }
 
     override suspend fun deleteModel(): Boolean = mutex.withLock {
-        val deleted = withContext(Dispatchers.IO) {
-            installer.delete(spec)
+        engineCache.changeModel {
+            val deleted = installer.delete(spec)
+            if (deleted) {
+                _state.value = LocalModelState.NotInstalled
+            }
+            deleted
         }
-        if (deleted) {
-            _state.value = LocalModelState.NotInstalled
-        }
-        deleted
     }
 
     override fun installedModel(): InstalledLocalModel? {

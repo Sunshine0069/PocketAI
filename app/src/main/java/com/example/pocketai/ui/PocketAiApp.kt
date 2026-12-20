@@ -8,22 +8,28 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.example.pocketai.ui.chat.ChatRoute
 import com.example.pocketai.ui.settings.SettingsRoute
+import com.example.pocketai.ui.voice.VoiceChatRoute
 
 @Composable
 fun PocketAiApp() {
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
+    var showVoiceChat by rememberSaveable { mutableStateOf(false) }
+
     BackHandler(enabled = showSettings) {
         showSettings = false
     }
 
-    if (showSettings) {
-        SettingsRoute(
+    when {
+        showVoiceChat -> VoiceChatRoute(
+            onExit = { showVoiceChat = false },
+        )
+        showSettings -> SettingsRoute(
             onNavigateBack = { showSettings = false },
         )
-    } else {
-        ChatRoute(
+        else -> ChatRoute(
             onOpenSettings = { showSettings = true },
+            onOpenVoiceChat = { showVoiceChat = true },
         )
     }
 }

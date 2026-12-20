@@ -5,7 +5,7 @@ import com.example.pocketai.model.ChatRole
 
 class PromptBuilder(
     private val maxMessages: Int = DEFAULT_MAX_MESSAGES,
-    private val maxCharacters: Int = DEFAULT_MAX_CHARACTERS,
+    internal val maxCharacters: Int = DEFAULT_MAX_CHARACTERS,
 ) {
     init {
         require(maxMessages > 0) { "maxMessages must be positive." }

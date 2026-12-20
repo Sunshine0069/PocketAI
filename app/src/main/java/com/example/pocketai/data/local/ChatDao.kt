@@ -4,11 +4,21 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.example.pocketai.data.local.entity.ChatMessageEntity
 import com.example.pocketai.data.local.entity.ConversationEntity
 
 @Dao
 interface ChatDao {
+    @Transaction
+    suspend fun saveMessage(message: ChatMessageEntity, title: String) {
+        val id = message.conversationId
+        val time = message.createdAtMillis
+        insertConversation(ConversationEntity(id, "", time, time))
+        insertMessage(message)
+        touchConversation(id, time, title)
+    }
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertConversation(conversation: ConversationEntity)
 

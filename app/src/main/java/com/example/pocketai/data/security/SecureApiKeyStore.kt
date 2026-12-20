@@ -24,7 +24,13 @@ import kotlinx.coroutines.withContext
 
 class SecureApiKeyStore(
     private val dataStore: DataStore<Preferences>,
+    forSpeech: Boolean = false,
 ) {
+    // Preserve the existing chat storage names and use a separate alias and entries for TTS.
+    private val alias = if (forSpeech) "pocketai_speech_key" else "pocketai_api_key"
+    private val ciphertextKey = stringPreferencesKey(if (forSpeech) "speech_key_ciphertext" else "api_key_ciphertext")
+    private val ivKey = stringPreferencesKey(if (forSpeech) "speech_key_iv" else "api_key_iv")
+
     val hasApiKey: Flow<Boolean> = dataStore.data
         .catch { error ->
             if (error is IOException) {
@@ -34,8 +40,8 @@ class SecureApiKeyStore(
             }
         }
         .map { preferences ->
-            val hasCiphertext = preferences[CIPHERTEXT_KEY] != null
-            val hasIv = preferences[IV_KEY] != null
+            val hasCiphertext = preferences[ciphertextKey] != null
+            val hasIv = preferences[ivKey] != null
             hasCiphertext && hasIv
         }
 
@@ -45,8 +51,8 @@ class SecureApiKeyStore(
             encrypt(apiKey)
         }
         dataStore.edit { preferences ->
-            preferences[CIPHERTEXT_KEY] = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-            preferences[IV_KEY] = Base64.encodeToString(iv, Base64.NO_WRAP)
+            preferences[ciphertextKey] = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
+            preferences[ivKey] = Base64.encodeToString(iv, Base64.NO_WRAP)
         }
     }
 
@@ -60,8 +66,8 @@ class SecureApiKeyStore(
                 }
             }
             .first()
-        val ciphertext = preferences[CIPHERTEXT_KEY] ?: return null
-        val iv = preferences[IV_KEY] ?: return null
+        val ciphertext = preferences[ciphertextKey] ?: return null
+        val iv = preferences[ivKey] ?: return null
 
         return try {
             withContext(Dispatchers.IO) {
@@ -80,8 +86,8 @@ class SecureApiKeyStore(
 
     suspend fun clearApiKey() {
         dataStore.edit { preferences ->
-            preferences.remove(CIPHERTEXT_KEY)
-            preferences.remove(IV_KEY)
+            preferences.remove(ciphertextKey)
+            preferences.remove(ivKey)
         }
     }
 
@@ -106,7 +112,7 @@ class SecureApiKeyStore(
     @Synchronized
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = loadKeyStore()
-        val existingKey = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        val existingKey = keyStore.getKey(alias, null) as? SecretKey
         existingKey?.let { return it }
 
         val keyGenerator = KeyGenerator.getInstance(
@@ -114,7 +120,7 @@ class SecureApiKeyStore(
             ANDROID_KEY_STORE,
         )
         val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setKeySize(KEY_SIZE_BITS)
@@ -126,7 +132,7 @@ class SecureApiKeyStore(
     }
 
     private fun getExistingSecretKey(): SecretKey {
-        val existingKey = loadKeyStore().getKey(KEY_ALIAS, null) as? SecretKey
+        val existingKey = loadKeyStore().getKey(alias, null) as? SecretKey
         return existingKey
             ?: throw GeneralSecurityException("API key encryption key is missing.")
     }
@@ -139,12 +145,8 @@ class SecureApiKeyStore(
 
     private companion object {
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "pocketai_api_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val KEY_SIZE_BITS = 256
         const val GCM_TAG_LENGTH_BITS = 128
-
-        val CIPHERTEXT_KEY = stringPreferencesKey("api_key_ciphertext")
-        val IV_KEY = stringPreferencesKey("api_key_iv")
     }
 }
