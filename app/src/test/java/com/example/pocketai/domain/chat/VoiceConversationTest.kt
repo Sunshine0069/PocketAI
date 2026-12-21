@@ -13,8 +13,12 @@ class VoiceConversationTest {
         val messages = listOf(ChatMessage("u", ChatRole.USER, "聊聊今天的计划"))
         val prompt = PromptBuilder(10, 800).build(VoiceConversation.prompt(messages))
         assertEquals(ChatRole.SYSTEM, prompt.first().role)
-        assertTrue(prompt.first().content.contains("小悦"))
+        assertTrue(prompt.first().content.contains("傻妞"))
         assertEquals(messages, prompt.drop(1))
+        val typed = VoiceConversation.textPrompt(messages)
+        assertTrue(typed.first().content.contains("傻妞"))
+        assertFalse(typed.first().content.contains("语音聊天"))
+        assertEquals(messages, typed.drop(1))
         assertEquals(1, messages.size)
         assertEquals(messages, PromptBuilder().build(messages))
     }
@@ -23,6 +27,7 @@ class VoiceConversationTest {
     fun ignoresStopCommandsAndQuotedSpeakerOutputButKeepsANewQuestion() {
         val reply = "可以先去公园，沿着湖边走一走。"
         assertFalse(VoiceConversation.shouldSend("等一下！", reply))
+        assertFalse(VoiceConversation.shouldSend("傻妞停一下", reply))
         assertFalse(VoiceConversation.shouldSend("公园沿着湖边走一走", reply))
         assertFalse(VoiceConversation.shouldSend("……", reply))
         assertTrue(VoiceConversation.shouldSend("等一下，公园几点关门？", reply))

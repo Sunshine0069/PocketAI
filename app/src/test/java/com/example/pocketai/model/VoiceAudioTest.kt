@@ -28,10 +28,12 @@ class VoiceAudioTest {
     }
 
     @Test
-    fun monitoringRequiresExplicitOptInPlaybackAndAConfirmedDevice() {
-        val state = VoiceAudio(outputs = phone, current = VoiceOutput.EARPIECE)
-        assertNull(state.monitorOutput(speaking = true))
-        val enabled = state.copy(interruptEnabled = true)
+    fun interruptionKeepsOpeningByDefaultAndCanBeDisabled() {
+        val enabled = VoiceAudio(outputs = phone, current = VoiceOutput.EARPIECE)
+        assertTrue(enabled.interruptEnabled)
+        assertTrue(enabled.keepOpening)
+        val disabled = enabled.copy(interruptEnabled = false, keepOpening = false)
+        assertNull(disabled.monitorOutput(speaking = true))
         assertNull(enabled.monitorOutput(speaking = false))
         assertNull(enabled.copy(switching = true).monitorOutput(speaking = true))
         assertNull(enabled.copy(current = null).monitorOutput(speaking = true))

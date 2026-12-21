@@ -60,6 +60,8 @@ dependencies {
     implementation(libs.commonmark)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.litertlm.android)
+    // Offline keyword spotting, independent of chat models and system speech recognition.
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

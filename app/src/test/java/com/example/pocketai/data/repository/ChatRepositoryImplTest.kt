@@ -27,6 +27,23 @@ import org.junit.Test
 
 class ChatRepositoryImplTest {
     private val dao = FakeChatDao()
+
+    @Test
+    fun toolsReceiveOnlyLastUserMessageAndRespectEngineChanges() = runBlocking {
+        val inputs = mutableListOf<String>()
+        val chat = ChatRepositoryImpl(dao, FakeSettingsRepository(), AiEngineProvider(emptyMap()),
+            onlineReply = { inputs.add(it); "天气结果" })
+        val messages = listOf(
+            ChatMessage("1", ChatRole.SYSTEM, "语音提示"),
+            ChatMessage("2", ChatRole.USER, "历史记录"),
+            ChatMessage("3", ChatRole.USER, "北京天气"),
+        )
+        assertEquals(listOf("天气结果"), chat.streamReply(messages, AiEngineType.REMOTE).toList())
+        val changed = runCatching { chat.streamReply(messages, AiEngineType.LOCAL).toList() }
+        assertTrue(changed.exceptionOrNull() is AiException)
+        assertEquals(listOf("北京天气"), inputs)
+    }
+
     private val repository = ChatRepositoryImpl(
         chatDao = dao,
         settingsRepository = FakeSettingsRepository(),

@@ -77,7 +77,7 @@ class QwenSpeechClientTest {
             server.enqueue(MockResponse().setBody(
                 ":keepalive\n\n" + event("AQI=") + event("AwQ=") + event("", "stop"),
             ))
-            val audio = synthesize("你好，小悦。", profile, "test-only")
+            val audio = synthesize("你好，傻妞。", profile, "test-only")
             assertArrayEquals(byteArrayOf(1, 2, 3, 4), audio)
             val request = checkNotNull(server.takeRequest(2, TimeUnit.SECONDS))
             assertEquals("Bearer test-only", request.getHeader("Authorization"))
@@ -86,7 +86,7 @@ class QwenSpeechClientTest {
             assertEquals("qwen3-tts-flash", body.getValue("model").jsonPrimitive.content)
             val input = body.getValue("input").jsonObject
             assertEquals(setOf("text", "language_type", "voice"), input.keys)
-            assertEquals("你好，小悦。", input.getValue("text").jsonPrimitive.content)
+            assertEquals("你好，傻妞。", input.getValue("text").jsonPrimitive.content)
             assertEquals(expected, input.getValue("voice").jsonPrimitive.content)
             assertEquals("Chinese", input.getValue("language_type").jsonPrimitive.content)
         }

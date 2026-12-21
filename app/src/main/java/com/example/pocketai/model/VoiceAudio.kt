@@ -18,8 +18,8 @@ internal data class VoiceAudio(
     val selection: VoiceOutput = VoiceOutput.AUTO,
     val current: VoiceOutput? = null,
     val switching: Boolean = false,
-    val interruptEnabled: Boolean = false,
-    val keepOpening: Boolean = false,
+    val interruptEnabled: Boolean = true,
+    val keepOpening: Boolean = true,
     val issue: AudioIssue? = null,
 ) {
     fun monitorOutput(speaking: Boolean): VoiceOutput? =

@@ -1,9 +1,13 @@
 package com.example.pocketai.viewmodel
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketai.PocketAiApplication
+import com.example.pocketai.R
 import com.example.pocketai.data.voice.InterruptionMonitor
 import com.example.pocketai.data.voice.OpeningBuffer
 import com.example.pocketai.data.voice.VoiceAudioController
@@ -19,6 +23,7 @@ import com.example.pocketai.model.ChatMessage
 import com.example.pocketai.model.ChatRole
 import com.example.pocketai.model.VoiceInputError
 import com.example.pocketai.model.VoiceOutput
+import com.example.pocketai.model.VoiceOutputError
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -48,6 +53,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var conversationListJob: Job? = null
     private var conversationDeleteJob: Job? = null
     private var voiceBaseInput: String = ""
+    private var pendingVoiceInput: Job? = null
     private var cloudBaseUrl: String? = null
     private var isChatScreenVisible: Boolean = false
     private val audio = VoiceAudioController(application) { endVoiceChat(muted = true) }
@@ -59,6 +65,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         listen = { partial ->
             voiceAudio.first { !it.switching }
             interruptions.awaitRelease()
+            container.wakeWordEngine.awaitRelease()
             val recognizer = container.createVoiceRecognizer()
             turnRecognizer = recognizer
             try {
@@ -449,7 +456,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun observeInterruptions() {
         viewModelScope.launch {
             combine(voiceState, voiceAudio) { voice, devices ->
-                devices.monitorOutput(voice.stage == VoiceStage.Speaking || voice.capturing)
+                devices.monitorOutput(!voice.greeting && (voice.stage == VoiceStage.Speaking || voice.capturing))
                     ?.let { it to devices.keepOpening }
             }.distinctUntilChanged().collectLatest { route ->
                 if (route != null) monitorTurn(route.first, route.second)
@@ -506,24 +513,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal fun startVoiceChat() {
+    internal fun takeVoiceMicRequest() = voiceSession.takeMicRequest()
+
+    internal fun startVoiceChat(greet: Boolean = false) {
         val chat = _uiState.value
         if (voiceJob?.isActive == true || chat.isGenerating || chat.isLoadingHistory ||
             chat.isListening || chat.showConversationList || chat.deletingConversationId != null
         ) return
         _uiState.update { it.copy(error = null, speechError = null, voiceError = null) }
-        if (!chat.autoSpeak || audio.begin()) launchVoiceLoop()
+        if ((!greet && !chat.autoSpeak) || audio.begin()) launchVoiceLoop(greet = greet)
     }
 
     private fun launchVoiceLoop(
+        greet: Boolean = false,
         interrupted: Boolean = false,
         pending: Job? = null,
         opening: (suspend () -> VoiceInputEvent?)? = null,
     ) {
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                if (interrupted) voiceSession.resumeAfterInterrupt { pending?.join() }
-                else voiceSession.run(opening)
+                when {
+                    greet -> voiceSession.enter(
+                        canListen = {
+                            ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED
+                        },
+                        play = {
+                            voiceAudio.first { !it.switching }
+                            val focus = audio.acquireFocus()
+                            if (focus == null) VoiceOutputError.SYNTHESIS_FAILED else try {
+                                val text = getApplication<Application>().getString(R.string.voice_chat_greeting)
+                                speechSpeaker.greet(text, voiceSession::playbackStarted)
+                            } finally {
+                                audio.releaseFocus(focus)
+                                if (!_uiState.value.autoSpeak && voiceJob === coroutineContext[Job]) audio.end()
+                            }
+                        },
+                    )
+                    interrupted -> voiceSession.resumeAfterInterrupt { pending?.join() }
+                    else -> voiceSession.run(opening = opening)
+                }
             } finally {
                 if (voiceJob === coroutineContext[Job]) {
                     voiceJob = null
@@ -547,6 +576,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun finishVoiceTurn() {
         val state = voiceState.value
+        if (state.greeting) return voiceSession.skipGreeting()
         when (state.stage) {
             VoiceStage.Listening -> if (state.capturing) interruptions.finishOpening() else turnRecognizer?.stopListening()
             VoiceStage.Thinking, VoiceStage.Speaking -> {
@@ -594,6 +624,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }?.content
     }
 
+    internal suspend fun watchHomeWake(onStatus: (HomeWakeStatus) -> Unit, onDetected: () -> Unit) {
+        monitorHomeWake(
+            enabled = container.wakeWordPreferences.enabled,
+            chat = uiState,
+            listen = { ready -> container.wakeWordEngine.listen(Long.MAX_VALUE, ready) },
+            onStatus = onStatus,
+            onDetected = onDetected,
+        )
+    }
+
     fun startVoiceInput() {
         val state = _uiState.value
         if (state.isListening || state.isGenerating || state.isLoadingHistory) {
@@ -615,10 +655,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 speechError = null,
             )
         }
-        voiceRecognizer.startListening()
+        // isListening cancels home detection. Wait for AudioRecord.release() before handoff.
+        pendingVoiceInput = viewModelScope.launch {
+            container.wakeWordEngine.awaitRelease()
+            if (_uiState.value.isListening && isChatScreenVisible) voiceRecognizer.startListening()
+        }
     }
 
     fun stopVoiceInput() {
+        if (pendingVoiceInput?.isActive == true) {
+            cancelVoiceInput()
+            return
+        }
         if (_uiState.value.isListening) {
             voiceRecognizer.stopListening()
         }
@@ -628,6 +676,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (!_uiState.value.isListening) {
             return
         }
+        pendingVoiceInput?.cancel()
         voiceRecognizer.cancel()
         val restoredInput = voiceBaseInput
         voiceBaseInput = ""
@@ -745,7 +794,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 conversationError = false,
             )
         }
-        val requestMessages = if (voiceText != null) VoiceConversation.prompt(plan.prompt) else plan.prompt
+        val requestMessages = if (voiceText != null) {
+            VoiceConversation.prompt(plan.prompt)
+        } else VoiceConversation.textPrompt(plan.prompt)
         val reply = StreamingReply()
         activeReply = reply
         val voiceTurn = voiceText != null

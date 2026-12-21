@@ -18,25 +18,24 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Qwen returns 24 kHz mono PCM16. Wait for the output head, not just the last write. */
 internal object PcmPlayer {
-    private const val RATE = 24_000
-
     suspend fun play(
         audio: Flow<ByteArray>,
         conversation: Boolean,
         onStart: () -> Unit,
+        sampleRate: Int = 24_000,
         onLevel: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val format = AudioFormat.Builder()
-            .setSampleRate(RATE)
+            .setSampleRate(sampleRate)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .build()
-        val minimum = AudioTrack.getMinBufferSize(RATE, format.channelMask, format.encoding)
+        val minimum = AudioTrack.getMinBufferSize(sampleRate, format.channelMask, format.encoding)
         check(minimum > 0)
         val track = AudioTrack.Builder()
             .setAudioAttributes(speechAttributes(conversation))
             .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(minimum, RATE / 4))
+            .setBufferSizeInBytes(maxOf(minimum, sampleRate / 4))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         var meter: Job? = null
@@ -58,7 +57,7 @@ internal object PcmPlayer {
                         }
                     }
                 }
-                val written = withTimeoutOrNull((bytes.size * 500L / RATE + 10_000L).milliseconds) {
+                val written = withTimeoutOrNull((bytes.size * 500L / sampleRate + 10_000L).milliseconds) {
                     var offset = 0
                     while (offset < bytes.size) {
                         currentCoroutineContext().ensureActive()

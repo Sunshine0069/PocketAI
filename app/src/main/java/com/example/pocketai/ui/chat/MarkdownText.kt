@@ -3,6 +3,9 @@ package com.example.pocketai.ui.chat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.withLink
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -82,7 +85,14 @@ internal fun markdownText(source: String, codeBackground: Color): AnnotatedStrin
                 is Link -> {
                     withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { children() }
                     if ((node.firstChild as? Text)?.literal != node.destination) {
-                        append(" (${node.destination})")
+                        val url = node.destination.toHttpUrlOrNull()
+                        append(" (")
+                        if (url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty()) {
+                            withLink(LinkAnnotation.Url(url.toString())) { append(node.destination) }
+                        } else {
+                            append(node.destination)
+                        }
+                        append(")")
                     }
                 }
                 is Image -> children() // Alt text only. Do not fetch remote content.

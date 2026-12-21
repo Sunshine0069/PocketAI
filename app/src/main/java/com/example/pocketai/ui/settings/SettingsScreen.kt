@@ -97,6 +97,8 @@ fun SettingsRoute(
         onEngineChange = viewModel::onEngineChange,
         onAutoSpeakChange = viewModel::onAutoSpeakChange,
         voiceOptions = { VoiceOptionsRoute() },
+        wakeOptions = { WakeWordOptionsRoute() },
+        onlineOptions = { OnlineOptionsRoute() },
         memoryOptions = { MemoryOptionsRoute() },
         onApiKeyChange = viewModel::onApiKeyChange,
         onSaveSettings = viewModel::saveGeneralSettings,
@@ -128,6 +130,8 @@ fun SettingsScreen(
     onDeleteLocalModel: () -> Unit = {},
     modifier: Modifier = Modifier,
     voiceOptions: @Composable () -> Unit = {},
+    wakeOptions: @Composable () -> Unit = { WakeWordOptions() },
+    onlineOptions: @Composable () -> Unit = {},
     memoryOptions: @Composable () -> Unit = {
         MemoryOptions(MemoryState(memory = PersonalMemory())) {}
     },
@@ -225,6 +229,10 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsSection(Glyph.Cloud, stringResource(R.string.online_title)) {
+                    onlineOptions()
+                }
+
                 SettingsSection(Glyph.Idea, stringResource(R.string.memory_title)) {
                     memoryOptions()
                 }
@@ -250,6 +258,10 @@ fun SettingsScreen(
                         Switch(checked = state.autoSpeak, onCheckedChange = null, enabled = !state.isSaving)
                     }
                     voiceOptions()
+                }
+
+                SettingsSection(Glyph.Mic, stringResource(R.string.wake_title)) {
+                    wakeOptions()
                 }
 
                 LocalModelSection(

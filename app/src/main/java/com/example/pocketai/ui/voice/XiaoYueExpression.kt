@@ -6,7 +6,7 @@ import kotlin.math.abs
 internal enum class XiaoYueExpression { Gentle, Happy, Caring, Shy }
 
 private val concerns = listOf("不开心", "不高兴", "开心不起来", "难过", "失落", "焦虑", "伤心", "想哭", "很累", "生病", "失眠", "孤独", "压力好大", "心情不好")
-private val compliments = listOf("你好可爱", "你真可爱", "小悦好可爱", "你真漂亮", "喜欢你", "声音好甜", "你真温柔")
+private val compliments = listOf("你好可爱", "你真可爱", "傻妞好可爱", "你真漂亮", "喜欢你", "声音好甜", "你真温柔")
 private val goodNews = listOf("开心", "高兴", "太棒了", "好消息", "终于成功", "中奖", "升职", "考过", "太好了", "哈哈")
 private val comfort = listOf("辛苦", "抱抱", "心疼", "陪着你", "别担心", "慢慢来")
 

@@ -9,6 +9,9 @@ import com.example.pocketai.model.VoiceOutputError
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -22,6 +25,9 @@ internal data class VoiceState(
     val question: String = "",
     val answer: String = "",
     val awaitingConsent: Boolean = false,
+    val greeting: Boolean = false,
+    val requestMic: Boolean = false,
+    val greetingFailed: Boolean = false,
     val capturing: Boolean = false,
     val recognizingOpening: Boolean = false,
     val repeatOpening: Boolean = false,
@@ -42,6 +48,47 @@ internal class VoiceSession(
     val state = mutableState.asStateFlow()
 
     private var consent: CompletableDeferred<Boolean>? = null
+
+    private var greetingJob: Job? = null
+
+    fun skipGreeting() {
+        greetingJob?.cancel()
+    }
+
+    fun takeMicRequest(): Boolean {
+        if (!state.value.requestMic) return false
+        mutableState.value = state.value.copy(requestMic = false)
+        return true
+    }
+
+    // The greeting never enters the conversation history or the model request.
+    suspend fun enter(
+        canListen: () -> Boolean,
+        play: suspend () -> VoiceOutputError?,
+    ) {
+        mutableState.value = VoiceState(VoiceStage.Thinking, greeting = true)
+        val failed = supervisorScope {
+            val task = async { play() }
+            greetingJob = task
+            try {
+                task.await() != null
+            } catch (cancelled: CancellationException) {
+                // A tap cancels only the greeting. Leaving the screen cancels the owner too.
+                currentCoroutineContext().ensureActive()
+                false
+            } catch (_: Exception) {
+                true
+            } finally {
+                if (greetingJob === task) greetingJob = null
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        mutableState.value = VoiceState(VoiceStage.Resuming)
+        delay(settleMillis.milliseconds)
+        currentCoroutineContext().ensureActive()
+        if (canListen()) run(greetingFailed = failed)
+        else mutableState.value = VoiceState(requestMic = true, greetingFailed = failed)
+    }
 
     fun playbackStarted() {
         val current = mutableState.value
@@ -85,8 +132,12 @@ internal class VoiceSession(
         run()
     }
 
-    suspend fun run(opening: (suspend () -> VoiceInputEvent?)? = null) {
+    suspend fun run(
+        greetingFailed: Boolean = false,
+        opening: (suspend () -> VoiceInputEvent?)? = null,
+    ) {
         var first = opening
+        var showGreetingFailure = greetingFailed
         var retryOpening = false
         var silenceCount = 0
         var previousAnswer = ""
@@ -107,8 +158,10 @@ internal class VoiceSession(
                 } else {
                     mutableState.value = VoiceState(
                         VoiceStage.Listening, answer = previousAnswer, repeatOpening = retryOpening,
+                        greetingFailed = showGreetingFailure,
                     )
                     retryOpening = false
+                    showGreetingFailure = false
                     listen { partial ->
                         mutableState.value = VoiceState(VoiceStage.Listening, question = partial)
                     }

@@ -1,0 +1,14 @@
+PocketAI offline keyword spotting
+
+Sherpa-ONNX (Apache-2.0), k2-fsa project contributors
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4
+sherpa-onnx-static-link-onnxruntime-2.0.4.aar
+SHA256 0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087
+Includes ONNX Runtime (Microsoft, MIT), see ONNXRuntime-LICENSE.txt.
+
+Chinese keyword spotting model (Apache-2.0), pkufool / sherpa-onnx
+https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01-mobile.tar.bz2
+Archive SHA256 b812a043aef628a6915f89cb9a94e55f8e87e89ff904b516f822d7e0a3e6de2b
+Bundled files are the original int8 encoder and joiner, float decoder
+(epoch-12-avg-2-chunk-16-left-64, shortened filenames) and tokens.txt.
+PocketAI supplies its own keywords.txt. See LICENSE.txt for Apache-2.0.

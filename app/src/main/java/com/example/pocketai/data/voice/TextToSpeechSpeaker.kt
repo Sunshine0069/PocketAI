@@ -1,6 +1,7 @@
 package com.example.pocketai.data.voice
 
 import android.content.Context
+import android.media.AudioFormat
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -29,22 +30,25 @@ class TextToSpeechSpeaker(context: Context) {
     private var conversationAudio = false
     private var defaultChinese: Voice? = null
     private var femaleChinese: Voice? = null
-    private var activeUtterance: String? = null
+    @Volatile private var activeUtterance: String? = null
+    @Volatile private var greeting: GreetingRecording? = null
     private var onRange: ((Int) -> Unit)? = null
     private var onPlaybackStart: (() -> Unit)? = null
     private var completion: CompletableDeferred<VoiceOutputError?>? = null
 
-    suspend fun speakAndWait(
+    internal suspend fun speakAndWait(
         text: String,
         soft: Boolean = false,
         conversation: Boolean = false,
         onRangeStart: ((Int) -> Unit)? = null,
+        recording: GreetingRecording? = null,
         onStart: () -> Unit = {},
     ): VoiceOutputError? {
         stop()
         if (isDestroyed || text.isBlank()) return VoiceOutputError.SYNTHESIS_FAILED
         softVoice = soft
         conversationAudio = conversation
+        greeting = recording
         onRange = onRangeStart
         onPlaybackStart = onStart
         val result = CompletableDeferred<VoiceOutputError?>()
@@ -62,6 +66,7 @@ class TextToSpeechSpeaker(context: Context) {
 
     private fun finish(error: VoiceOutputError?) {
         activeUtterance = null
+        greeting = null
         onPlaybackStart = null
         onRange = null
         val waiting = completion
@@ -85,6 +90,7 @@ class TextToSpeechSpeaker(context: Context) {
 
     fun stop() {
         activeUtterance = null
+        greeting = null
         onPlaybackStart = null
         onRange = null
         completion?.cancel()
@@ -258,6 +264,18 @@ class TextToSpeechSpeaker(context: Context) {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     private val utteranceProgressListener = object : UtteranceProgressListener() {
+        override fun onBeginSynthesis(utteranceId: String?, sampleRateInHz: Int, audioFormat: Int, channelCount: Int) {
+            val capture = greeting ?: return
+            if (utteranceId != null && activeUtterance == utteranceId &&
+                channelCount == 1 && audioFormat == AudioFormat.ENCODING_PCM_16BIT
+            ) capture.begin(sampleRateInHz)
+        }
+
+        override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+            val capture = greeting ?: return
+            if (utteranceId != null && activeUtterance == utteranceId && audio != null) capture.append(audio)
+        }
+
         override fun onStart(utteranceId: String?) {
             mainHandler.post {
                 if (utteranceId != null && activeUtterance == utteranceId) {

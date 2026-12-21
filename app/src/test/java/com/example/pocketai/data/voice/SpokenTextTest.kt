@@ -8,8 +8,8 @@ import org.junit.Test
 class SpokenTextTest {
     @Test
     fun cleansDecorationAndSkipsCodeAndLinkTargets() {
-        val text = "## **你好** [小悦](https://example.org)\n```kt\nval x = 42\n```"
-        assertEquals(listOf("你好 小悦\n代码请查看屏幕。"), SpokenText.phrases(text))
+        val text = "## **你好** [傻妞](https://example.org)\n```kt\nval x = 42\n```"
+        assertEquals(listOf("你好 傻妞\n代码请查看屏幕。"), SpokenText.phrases(text))
     }
 
     @Test

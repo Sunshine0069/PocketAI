@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -67,10 +69,20 @@ internal fun VoiceChatScreen(
     onInterruption: (Boolean, Boolean) -> Unit = { _, _ -> },
     speechLevel: () -> Float = { 0f },
 ) {
-    val colors = MaterialTheme.colorScheme
+    val palette = MaterialTheme.colorScheme
+    val dark = palette.surface.luminance() < 0.5f
+    val colors = palette.copy(
+        primary = if (dark) Color(0xFFFFA9BB) else Color(0xFFA52647),
+        primaryContainer = if (dark) Color(0xFF592338) else Color(0xFFFFDFE6),
+        onPrimaryContainer = if (dark) Color(0xFFFFDFE6) else Color(0xFF831531),
+        surface = if (dark) Color(0xFF19151D) else Color(0xFFFCFAFC),
+        surfaceContainerHigh = if (dark) Color(0xFF393440) else Color(0xFFE9E8EF),
+        onSurface = if (dark) Color(0xFFFFF5FA) else Color(0xFF271F2B),
+        onSurfaceVariant = if (dark) Color(0xFFD9CDD6) else Color(0xFF625661),
+    )
     val stage = voice.stage
     val muted = stage == VoiceStage.Muted
-    val status = when (stage) {
+    val status = if (voice.greeting) R.string.voice_chat_welcome else when (stage) {
         VoiceStage.Ready -> R.string.voice_chat_ready
         VoiceStage.Listening -> when {
             voice.capturing -> R.string.voice_opening_capture
@@ -84,6 +96,7 @@ internal fun VoiceChatScreen(
         VoiceStage.Muted -> R.string.voice_chat_muted
     }
     val error = audio.issue?.let { stringResource(it.description()) }
+        ?: if (voice.greetingFailed) stringResource(R.string.voice_chat_welcome_error) else null
         ?: voice.inputError?.let { voiceErrorMessage(it) }
         ?: voice.outputError?.let { speechErrorMessage(it) }
         ?: voice.aiError?.let { aiErrorMessage(it) }
@@ -92,127 +105,134 @@ internal fun VoiceChatScreen(
         muted -> stringResource(R.string.voice_chat_unmute_hint)
         voice.repeatOpening && !audio.keepOpening -> stringResource(R.string.voice_opening_unsupported)
         !captions -> ""
+        voice.greeting -> stringResource(R.string.voice_chat_greeting)
         answer.isNotEmpty() -> stringResource(R.string.voice_chat_answer, answer)
         voice.question.isNotEmpty() -> stringResource(R.string.voice_chat_question, voice.question)
-        stage == VoiceStage.Ready -> stringResource(R.string.voice_chat_greeting)
         else -> ""
     }
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = { PocketAction(Glyph.Back, R.string.chat_history_back, onExit) },
-                title = {
-                    Text(stringResource(R.string.voice_chat_title), style = MaterialTheme.typography.titleMedium)
-                },
-                actions = {
-                    Text(
-                        stringResource(if (autoSpeak) R.string.voice_chat_auto else R.string.voice_chat_text),
-                        modifier = Modifier.padding(end = 12.dp)
-                            .background(colors.primaryContainer, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        color = colors.onPrimaryContainer,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                },
-            )
-        },
-    ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            val compact = maxHeight < 610.dp
-            val orbSize = (maxHeight * if (compact) 0.32f else 0.40f)
-                .coerceIn(148.dp, 320.dp).coerceAtMost(maxWidth)
-            Column(
-                modifier = Modifier.widthIn(max = 460.dp).fillMaxSize().verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(Modifier.weight(1f))
-                Text(stringResource(R.string.voice_chat_name), style = MaterialTheme.typography.headlineSmall)
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+    MaterialTheme(colorScheme = colors) {
+        Scaffold(
+            containerColor = colors.surface,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    navigationIcon = { PocketAction(Glyph.Back, R.string.chat_history_back, onExit) },
+                    title = {
+                        Text(stringResource(R.string.voice_chat_title), style = MaterialTheme.typography.titleMedium)
+                    },
+                    actions = {
+                        Text(
+                            stringResource(if (autoSpeak || voice.greeting) R.string.voice_chat_auto else R.string.voice_chat_text),
+                            modifier = Modifier.padding(end = 12.dp)
+                                .background(colors.primaryContainer, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            color = colors.onPrimaryContainer,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                )
+            },
+        ) { padding ->
+            val background = Brush.verticalGradient(listOf(
+                colors.surface, colors.primaryContainer.copy(alpha = 0.45f), colors.surface,
+            ))
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding).background(background), contentAlignment = Alignment.Center) {
+                val compact = maxHeight < 610.dp
+                val orbSize = (maxHeight * if (compact) 0.34f else 0.44f)
+                    .coerceIn(148.dp, 352.dp).coerceAtMost(maxWidth)
+                Column(
+                    modifier = Modifier.widthIn(max = 460.dp).fillMaxSize().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val local = engine == AiEngineType.LOCAL
-                    Icon(
-                        if (local) Glyph.Phone.vector else Glyph.Cloud.vector,
-                        null, Modifier.size(17.dp), colors.onSurfaceVariant,
+                    Spacer(Modifier.weight(1f))
+                    Text(stringResource(R.string.voice_chat_name), style = MaterialTheme.typography.headlineSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val local = engine == AiEngineType.LOCAL
+                        Icon(
+                            if (local) Glyph.Phone.vector else Glyph.Cloud.vector,
+                            null, Modifier.size(17.dp), colors.onSurfaceVariant,
+                        )
+                        Text(
+                            stringResource(if (local) R.string.chat_local_model else R.string.chat_remote_model),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    VoiceOrb(
+                        stage, onOrb, Modifier.size(orbSize),
+                        expression = expressionFor(stage, voice.question, answer),
+                        speechLevel = speechLevel,
                     )
                     Text(
-                        stringResource(if (local) R.string.chat_local_model else R.string.chat_remote_model),
-                        style = MaterialTheme.typography.bodyMedium,
+                        stringResource(status),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (muted) colors.onSurfaceVariant else colors.primary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (error != null) {
+                        Text(error, Modifier.padding(horizontal = 20.dp), color = colors.error,
+                            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    }
+                    val scroll = rememberScrollState()
+                    LaunchedEffect(caption, scroll.maxValue) {
+                        if (partialReply != null || voice.question.isNotEmpty() && answer.isEmpty()) {
+                            scroll.scrollTo(scroll.maxValue)
+                        } else if (answer.isEmpty()) scroll.scrollTo(0)
+                    }
+                    Text(
+                        text = if (error != null && answer.isEmpty()) "" else caption,
+                        modifier = Modifier.padding(horizontal = 24.dp).heightIn(max = 104.dp).verticalScroll(scroll),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.onSurfaceVariant,
+                        minLines = 2,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.weight(1.5f))
+                    if (autoSpeak) VoiceAudioControls(audio, onOutput, onInterruption)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        VoiceControl(
+                            glyph = if (muted) Glyph.MicOff else Glyph.Mic,
+                            label = if (muted) R.string.voice_chat_unmute else R.string.voice_chat_mute,
+                            active = muted,
+                            onClick = onMute,
+                            modifier = Modifier.weight(1f),
+                        )
+                        VoiceControl(
+                            glyph = Glyph.HangUp,
+                            label = R.string.voice_chat_end,
+                            endCall = true,
+                            onClick = onExit,
+                            modifier = Modifier.weight(1f),
+                        )
+                        VoiceControl(
+                            glyph = Glyph.Captions,
+                            label = if (captions) R.string.voice_chat_captions_on else R.string.voice_chat_captions_off,
+                            active = captions,
+                            onClick = onCaptions,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        stringResource(when {
+                            voice.greeting -> R.string.voice_chat_skip
+                            stage == VoiceStage.Ready || voice.repeatOpening -> R.string.voice_chat_notice
+                            autoSpeak && audio.keepOpening -> R.string.voice_opening_hint
+                            autoSpeak && audio.interruptEnabled -> R.string.voice_interrupt_hint
+                            autoSpeak && stage == VoiceStage.Speaking -> R.string.voice_interrupt_off_hint
+                            else -> R.string.voice_chat_notice
+                        }),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
                         color = colors.onSurfaceVariant,
                     )
                 }
-                VoiceOrb(
-                    stage, onOrb, Modifier.size(orbSize),
-                    expression = expressionFor(stage, voice.question, answer),
-                    speechLevel = speechLevel,
-                )
-                Text(
-                    stringResource(status),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (muted) colors.onSurfaceVariant else colors.primary,
-                )
-                Spacer(Modifier.height(12.dp))
-                if (error != null) {
-                    Text(error, Modifier.padding(horizontal = 20.dp), color = colors.error,
-                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                }
-                val scroll = rememberScrollState()
-                LaunchedEffect(caption, scroll.maxValue) {
-                    if (partialReply != null || voice.question.isNotEmpty() && answer.isEmpty()) {
-                        scroll.scrollTo(scroll.maxValue)
-                    } else if (answer.isEmpty()) scroll.scrollTo(0)
-                }
-                Text(
-                    text = if (error != null && answer.isEmpty()) "" else caption,
-                    modifier = Modifier.padding(horizontal = 24.dp).heightIn(max = 104.dp).verticalScroll(scroll),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.onSurfaceVariant,
-                    minLines = 2,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.weight(1.5f))
-                if (autoSpeak) VoiceAudioControls(audio, onOutput, onInterruption)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VoiceControl(
-                        glyph = if (muted) Glyph.MicOff else Glyph.Mic,
-                        label = if (muted) R.string.voice_chat_unmute else R.string.voice_chat_mute,
-                        active = muted,
-                        onClick = onMute,
-                        modifier = Modifier.weight(1f),
-                    )
-                    VoiceControl(
-                        glyph = Glyph.HangUp,
-                        label = R.string.voice_chat_end,
-                        endCall = true,
-                        onClick = onExit,
-                        modifier = Modifier.weight(1f),
-                    )
-                    VoiceControl(
-                        glyph = Glyph.Captions,
-                        label = if (captions) R.string.voice_chat_captions_on else R.string.voice_chat_captions_off,
-                        active = captions,
-                        onClick = onCaptions,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Text(
-                    stringResource(when {
-                        stage == VoiceStage.Ready || voice.repeatOpening -> R.string.voice_chat_notice
-                        autoSpeak && audio.keepOpening -> R.string.voice_opening_hint
-                        autoSpeak && audio.interruptEnabled -> R.string.voice_interrupt_hint
-                        autoSpeak && stage == VoiceStage.Speaking -> R.string.voice_interrupt_off_hint
-                        else -> R.string.voice_chat_notice
-                    }),
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    textAlign = TextAlign.Center,
-                    color = colors.onSurfaceVariant,
-                )
             }
         }
     }
@@ -248,6 +268,17 @@ private fun VoiceControl(
         }
         Spacer(Modifier.height(8.dp))
         Text(stringResource(label), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+    }
+}
+
+@Preview(name = "傻妞 · 开场白", device = "spec:width=390dp,height=844dp,dpi=160")
+@Composable
+private fun VoiceGreetingPreview() {
+    PocketaiTheme {
+        VoiceChatScreen(
+            AiEngineType.REMOTE, VoiceState(VoiceStage.Speaking, greeting = true),
+            true, {}, {}, {}, {}, speechLevel = { 0.8f },
+        )
     }
 }
 

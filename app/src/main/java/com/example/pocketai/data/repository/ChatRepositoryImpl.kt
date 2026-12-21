@@ -31,6 +31,7 @@ class ChatRepositoryImpl(
     private val engineProvider: AiEngineProvider,
     private val promptBuilder: PromptBuilder = PromptBuilder(),
     private val memories: MemoryRepository? = null,
+    private val onlineReply: (suspend (String) -> String?)? = null,
 ) : ChatRepository {
     private val localPromptBuilder = PromptBuilder(
         maxMessages = LOCAL_MAX_MESSAGES,
@@ -79,12 +80,24 @@ class ChatRepositoryImpl(
     }
 
     override suspend fun generateReply(messages: List<ChatMessage>): String =
-        withPrompt(messages) { engine, prompt -> engine.generate(prompt) }
+        toolReply(messages) ?: withPrompt(messages) { engine, prompt -> engine.generate(prompt) }
+
+    private suspend fun toolReply(messages: List<ChatMessage>): String? {
+        val last = messages.lastOrNull() ?: return null
+        return if (last.role == ChatRole.USER) onlineReply?.invoke(last.content) else null
+    }
 
     override fun streamReply(
         messages: List<ChatMessage>,
         requestedEngine: AiEngineType,
     ): Flow<String> = flow {
+        if (onlineReply != null && settingsRepository.settings.first().selectedEngine != requestedEngine) {
+            throw AiException(AiError(AiErrorKind.ENGINE_UNAVAILABLE))
+        }
+        toolReply(messages)?.let {
+            emit(it)
+            return@flow
+        }
         withPrompt(messages) { engine, prompt ->
             // Never redirect a pending local request to a newly selected cloud engine.
             if (engine.type != requestedEngine) throw AiException(AiError(AiErrorKind.ENGINE_UNAVAILABLE))

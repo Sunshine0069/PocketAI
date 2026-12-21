@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewM
     val voice by viewModel.voiceState.collectAsStateWithLifecycle()
     val audio by viewModel.voiceAudio.collectAsStateWithLifecycle()
     val speechLevel = viewModel.speechLevel.collectAsStateWithLifecycle()
+    var entered by rememberSaveable { mutableStateOf(false) }
     var captions by rememberSaveable { mutableStateOf(true) }
     var prompt by remember { mutableStateOf<MicPrompt?>(null) }
     var requesting by remember { mutableStateOf(false) }
@@ -105,6 +107,22 @@ internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewM
             lifecycle.removeObserver(observer)
             viewModel.detachVoiceAudio()
         }
+    }
+
+    // A new route gets one welcome. Resuming, rotation and ordinary recomposition do not replay it.
+    LaunchedEffect(chat.isLoadingHistory, chat.isGenerating, chat.isListening, chat.deletingConversationId) {
+        if (!entered && !chat.isLoadingHistory && !chat.isGenerating && !chat.isListening &&
+            chat.deletingConversationId == null &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        ) {
+            entered = true
+            viewModel.startVoiceChat(greet = true)
+        }
+    }
+    LaunchedEffect(voice.requestMic) {
+        if (voice.requestMic && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            viewModel.takeVoiceMicRequest()
+        ) begin()
     }
 
     if (voice.awaitingConsent) {

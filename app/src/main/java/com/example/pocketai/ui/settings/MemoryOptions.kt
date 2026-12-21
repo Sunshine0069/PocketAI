@@ -246,7 +246,7 @@ private fun HistoryPicker(state: MemoryState, onAction: (MemoryAction) -> Unit) 
     )
 }
 
-@Preview(name = "小悦的记忆", device = "spec:width=320dp,height=800dp,dpi=160")
+@Preview(name = "傻妞的记忆", device = "spec:width=320dp,height=800dp,dpi=160")
 @Composable
 private fun MemoryPreview() {
     PocketaiTheme {

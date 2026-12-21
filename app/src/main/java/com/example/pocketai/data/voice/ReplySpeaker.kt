@@ -21,12 +21,15 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Called on Main. Chat, voice conversations and settings previews share this playback policy. */
 internal class ReplySpeaker(
     private val profiles: VoiceProfileRepository,
     private val system: TextToSpeechSpeaker,
     private val cloud: QwenSpeechClient,
+    private val greetings: GreetingCache,
 ) {
     private var active: Job? = null
     private val mutableLevel = MutableStateFlow(0f)
@@ -38,11 +41,36 @@ internal class ReplySpeaker(
         previewKey: String = "",
     ): VoiceOutputError? = playStream(SpokenText.phrases(text).asFlow(), preview, previewKey)
 
+    suspend fun greet(text: String, onStart: () -> Unit): VoiceOutputError? {
+        val spoken = spokenGreeting(text)
+        var started = false
+        suspend fun attempt(profile: VoiceProfile?): VoiceOutputError? {
+            var result: VoiceOutputError? = VoiceOutputError.SYNTHESIS_FAILED
+            withTimeoutOrNull(15_000L) {
+                result = playStream(flowOf(spoken), profile, conversation = true, greeting = spoken) {
+                    started = true
+                    onStart()
+                }
+            }
+            return result
+        }
+        val selected = try {
+            profiles.selected()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            VoiceProfile.SOFT
+        }
+        val error = attempt(selected)
+        return if (error != null && !started && selected.isCloud) attempt(VoiceProfile.SOFT) else error
+    }
+
     suspend fun playStream(
         phrases: Flow<String>,
         preview: VoiceProfile? = null,
         previewKey: String = "",
         conversation: Boolean = false,
+        greeting: String? = null,
         onStart: () -> Unit = {},
     ): VoiceOutputError? = coroutineScope {
         stop()
@@ -50,17 +78,29 @@ internal class ReplySpeaker(
         active = job
         try {
             val profile = preview ?: profiles.selected()
+            val cached = greeting?.let { greetings.read(profile, it) }
+            if (cached != null) {
+                PcmPlayer.play(flowOf(cached.pcm), conversation, onStart, cached.rate) { level ->
+                    if (active === job) mutableLevel.value = level
+                }
+                return@coroutineScope null
+            }
+            val recording = greeting?.let { GreetingRecording() }
             val apiKey = if (profile.isCloud) {
                 previewKey.trim().ifEmpty { profiles.readKey().orEmpty() }
                     .ifEmpty { return@coroutineScope VoiceOutputError.CLOUD_KEY }
             } else ""
             if (profile.isCloud) {
+                recording?.begin(24_000)
                 val audio = flow {
-                    phrases.collect { phrase ->
-                        emitAll(cloud.stream(phrase, profile, apiKey))
-                    }
+                    phrases.collect { phrase -> emitAll(cloud.stream(phrase, profile, apiKey)) }
                 }.buffer(2)
-                PcmPlayer.play(audio, conversation, onStart) { level ->
+                val playback = if (recording == null) audio else flow {
+                    audio.collect { recording.append(it) }
+                    val clip = recording.complete() ?: throw SpeechFailure(VoiceOutputError.CLOUD_FAILED)
+                    emit(clip.pcm)
+                }
+                PcmPlayer.play(playback, conversation, onStart) { level ->
                     if (active === job) mutableLevel.value = level
                 }
             } else {
@@ -74,6 +114,7 @@ internal class ReplySpeaker(
                         system.speakAndWait(
                             phrase,
                             soft = profile == VoiceProfile.SOFT,
+                            recording = recording,
                             conversation = conversation,
                             onRangeStart = { index ->
                                 if (index in phrase.indices) {
@@ -104,6 +145,7 @@ internal class ReplySpeaker(
                     if (error != null) throw SpeechFailure(error)
                 }
             }
+            if (greeting != null && recording != null) greetings.save(profile, greeting, recording)
             null
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -11,8 +11,12 @@ import com.example.pocketai.data.model.LocalModelRepositoryImpl
 import com.example.pocketai.data.local.secureApiKeyDataStore
 import com.example.pocketai.data.local.settingsDataStore
 import com.example.pocketai.data.network.CloudApiClient
+import com.example.pocketai.data.network.OnlineClient
+import com.example.pocketai.data.repository.OnlineRepository
 import com.example.pocketai.data.network.QwenSpeechClient
 import com.example.pocketai.data.repository.VoiceProfileRepository
+import com.example.pocketai.data.repository.WakeWordPreferences
+import com.example.pocketai.data.voice.GreetingCache
 import com.example.pocketai.data.voice.ReplySpeaker
 import com.example.pocketai.data.repository.ChatRepositoryImpl
 import com.example.pocketai.data.repository.MemoryRepository
@@ -20,6 +24,8 @@ import com.example.pocketai.data.repository.SettingsRepositoryImpl
 import com.example.pocketai.data.security.SecureApiKeyStore
 import com.example.pocketai.data.voice.TextToSpeechSpeaker
 import com.example.pocketai.data.voice.VoiceRecognizer
+import com.example.pocketai.data.voice.BackgroundWakeController
+import com.example.pocketai.data.voice.WakeWordEngine
 import com.example.pocketai.domain.chat.PromptBuilder
 import com.example.pocketai.domain.engine.AiEngineAvailability
 import com.example.pocketai.domain.repository.ChatRepository
@@ -109,6 +115,16 @@ class AppContainer(context: Context) {
         })
     }
 
+    internal val onlineRepository by lazy {
+        OnlineRepository(
+            PreferenceDataStoreFactory.create {
+                File(applicationContext.noBackupFilesDir, "online.preferences_pb")
+            },
+            SecureApiKeyStore(applicationContext.secureApiKeyDataStore, SecureApiKeyStore.Purpose.SEARCH),
+            OnlineClient(okHttpClient),
+        )
+    }
+
     val chatRepository: ChatRepository by lazy {
         ChatRepositoryImpl(
             chatDao = chatDatabase.chatDao(),
@@ -116,6 +132,7 @@ class AppContainer(context: Context) {
             engineProvider = engineProvider,
             promptBuilder = PromptBuilder(),
             memories = memoryRepository,
+            onlineReply = onlineRepository::reply,
         )
     }
 
@@ -123,10 +140,14 @@ class AppContainer(context: Context) {
         return VoiceRecognizer(applicationContext)
     }
 
+    internal val wakeWordPreferences by lazy { WakeWordPreferences(applicationContext.settingsDataStore) }
+    internal val wakeWordEngine by lazy { WakeWordEngine(applicationContext) }
+    internal val backgroundWake by lazy { BackgroundWakeController(applicationContext) }
+
     internal val voiceProfiles by lazy {
         VoiceProfileRepository(
             applicationContext.settingsDataStore,
-            SecureApiKeyStore(applicationContext.secureApiKeyDataStore, forSpeech = true),
+            SecureApiKeyStore(applicationContext.secureApiKeyDataStore, purpose = SecureApiKeyStore.Purpose.SPEECH),
         )
     }
 
@@ -134,6 +155,7 @@ class AppContainer(context: Context) {
         voiceProfiles,
         TextToSpeechSpeaker(applicationContext),
         QwenSpeechClient(okHttpClient),
+        GreetingCache(applicationContext.cacheDir),
     )
 
     private companion object {

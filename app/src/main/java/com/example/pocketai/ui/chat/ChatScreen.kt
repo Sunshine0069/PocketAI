@@ -62,13 +62,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -94,6 +97,7 @@ import com.example.pocketai.ui.PocketAction
 import com.example.pocketai.ui.PocketMark
 import com.example.pocketai.ui.theme.PocketaiTheme
 import com.example.pocketai.viewmodel.ChatUiState
+import com.example.pocketai.viewmodel.HomeWakeStatus
 import com.example.pocketai.viewmodel.ChatViewModel
 import java.time.Instant
 import java.time.LocalDate
@@ -124,6 +128,24 @@ fun ChatRoute(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    val window = LocalWindowInfo.current
+    val openVoiceChat by rememberUpdatedState(onOpenVoiceChat)
+    var wakeStatus by remember { mutableStateOf(HomeWakeStatus.Idle) }
+    var leaving by remember { mutableStateOf(false) }
+    if (window.isWindowFocused && !leaving) {
+        LaunchedEffect(lifecycleOwner, viewModel) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.watchHomeWake(onStatus = { wakeStatus = it }) {
+                    if (!leaving && window.isWindowFocused &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
+                        leaving = true
+                        openVoiceChat()
+                    }
+                }
+            }
+        }
+    }
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -195,8 +217,9 @@ fun ChatRoute(
         onRepeatReply = viewModel::repeatLastReply,
         onStop = viewModel::stopGeneration,
         onNewConversation = viewModel::startNewConversation,
-        onOpenSettings = onOpenSettings,
-        onOpenVoiceChat = onOpenVoiceChat,
+        onOpenSettings = { leaving = true; onOpenSettings() },
+        onOpenVoiceChat = { leaving = true; openVoiceChat() },
+        wakeStatus = wakeStatus,
         onDismissError = viewModel::dismissError,
         onMicrophoneClick = onMicrophoneClick,
         onCancelVoiceInput = viewModel::cancelVoiceInput,
@@ -234,6 +257,7 @@ fun ChatScreen(
     onDismissConversationError: () -> Unit = {},
     onRepeatReply: () -> Unit = {},
     onOpenVoiceChat: () -> Unit = {},
+    wakeStatus: HomeWakeStatus = HomeWakeStatus.Idle,
 ) {
     BackHandler(enabled = state.showConversationList) {
         onCloseConversationList()
@@ -257,6 +281,7 @@ fun ChatScreen(
         modifier = modifier.fillMaxSize(),
         topBar = {
             ChatTopBar(
+                wakeStatus = wakeStatus,
                 selectedEngine = state.selectedEngine,
                 isSelectedEngineAvailable = state.isSelectedEngineAvailable,
                 onOpenConversationList = onOpenConversationList,
@@ -357,6 +382,7 @@ fun ChatScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChatTopBar(
+    wakeStatus: HomeWakeStatus,
     selectedEngine: AiEngineType,
     isSelectedEngineAvailable: Boolean,
     onOpenConversationList: () -> Unit,
@@ -386,7 +412,12 @@ private fun ChatTopBar(
                     Box(Modifier.size(7.dp).background(tint, CircleShape))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        engineLabel,
+                        when (wakeStatus) {
+                            HomeWakeStatus.Idle -> engineLabel
+                            HomeWakeStatus.Listening -> stringResource(R.string.wake_home_active, engineLabel)
+                            HomeWakeStatus.Paused -> stringResource(R.string.wake_home_paused, engineLabel)
+                            HomeWakeStatus.NoPermission -> stringResource(R.string.wake_home_denied, engineLabel)
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = tint,
                         maxLines = 1,
@@ -1197,6 +1228,7 @@ internal fun aiErrorMessage(error: AiError): String = when (error.kind) {
     AiErrorKind.LOCAL_MODEL_INFERENCE_FAILED -> stringResource(
         R.string.chat_error_local_model_inference_failed,
     )
+    AiErrorKind.ONLINE_TOOL -> error.detail ?: stringResource(R.string.chat_error_unknown)
     AiErrorKind.UNKNOWN -> stringResource(R.string.chat_error_unknown)
 }
 
@@ -1321,6 +1353,7 @@ private fun EmptyChatPreview() {
     PocketaiTheme {
         ChatScreen(
             state = ChatUiState(),
+            wakeStatus = HomeWakeStatus.Listening,
             onInputChange = {},
             onSend = {},
             onStop = {},

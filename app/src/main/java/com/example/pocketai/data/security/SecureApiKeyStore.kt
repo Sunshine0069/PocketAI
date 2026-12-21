@@ -24,12 +24,14 @@ import kotlinx.coroutines.withContext
 
 class SecureApiKeyStore(
     private val dataStore: DataStore<Preferences>,
-    forSpeech: Boolean = false,
+    purpose: Purpose = Purpose.CHAT,
 ) {
-    // Preserve the existing chat storage names and use a separate alias and entries for TTS.
-    private val alias = if (forSpeech) "pocketai_speech_key" else "pocketai_api_key"
-    private val ciphertextKey = stringPreferencesKey(if (forSpeech) "speech_key_ciphertext" else "api_key_ciphertext")
-    private val ivKey = stringPreferencesKey(if (forSpeech) "speech_key_iv" else "api_key_iv")
+    enum class Purpose(val prefix: String) { CHAT("api"), SPEECH("speech"), SEARCH("search") }
+
+    // Existing chat and speech aliases must remain stable across updates.
+    private val alias = "pocketai_${purpose.prefix}_key"
+    private val ciphertextKey = stringPreferencesKey("${purpose.prefix}_key_ciphertext")
+    private val ivKey = stringPreferencesKey("${purpose.prefix}_key_iv")
 
     val hasApiKey: Flow<Boolean> = dataStore.data
         .catch { error ->

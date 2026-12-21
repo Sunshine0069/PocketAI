@@ -4,14 +4,23 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketai.PocketAiApplication
+import com.example.pocketai.data.voice.WakeResult
 import com.example.pocketai.model.VoiceOutputError
 import com.example.pocketai.model.VoiceProfile
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+internal sealed interface WakeTest {
+    data object Idle : WakeTest
+    data object Loading : WakeTest
+    data object Listening : WakeTest
+    data class Finished(val result: WakeResult) : WakeTest
+}
 
 internal data class VoiceSettingsState(
     val active: VoiceProfile = VoiceProfile.SOFT,
@@ -21,6 +30,7 @@ internal data class VoiceSettingsState(
     val failure: VoiceOutputError? = null,
     val storageError: Boolean = false,
     val revision: Int = 0,
+    val wakeTest: WakeTest = WakeTest.Idle,
 )
 
 internal class VoiceSettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -30,6 +40,39 @@ internal class VoiceSettingsViewModel(application: Application) : AndroidViewMod
     private val mutableState = MutableStateFlow(VoiceSettingsState())
     val state = mutableState.asStateFlow()
     private var preview: Job? = null
+    private var wakeJob: Job? = null
+    val homeWakeEnabled = container.wakeWordPreferences.enabled
+    val backgroundWake = container.backgroundWake.state
+    val lockScreenWake = container.backgroundWake.lockScreenEnabled
+
+    fun setLockScreenWake(enabled: Boolean) = container.backgroundWake.setLockScreenEnabled(enabled)
+
+    fun startBackgroundWake() {
+        stop()
+        container.backgroundWake.start()
+    }
+
+    fun stopBackgroundWake() = container.backgroundWake.stop()
+
+    private val savingWake = MutableStateFlow(false)
+    val wakeSaving = savingWake.asStateFlow()
+    private val saveFailed = MutableStateFlow(false)
+    val wakeSaveFailed = saveFailed.asStateFlow()
+
+    fun setHomeWake(enabled: Boolean) {
+        if (savingWake.value) return
+        savingWake.value = true
+        saveFailed.value = false
+        viewModelScope.launch {
+            try {
+                container.wakeWordPreferences.setEnabled(enabled)
+            } catch (_: IOException) {
+                saveFailed.value = true
+            } finally {
+                savingWake.value = false
+            }
+        }
+    }
 
     init {
         updateProfiles {}
@@ -67,7 +110,26 @@ internal class VoiceSettingsViewModel(application: Application) : AndroidViewMod
         }
     }
 
+    fun testWakeWord() {
+        if (state.value.busy || wakeJob?.isActive == true) return
+        stop()
+        mutableState.update { it.copy(wakeTest = WakeTest.Loading) }
+        wakeJob = viewModelScope.launch {
+            val result = container.wakeWordEngine.listen {
+                mutableState.update { it.copy(wakeTest = WakeTest.Listening) }
+            }
+            mutableState.update { it.copy(wakeTest = WakeTest.Finished(result)) }
+        }
+    }
+
+    fun stopWakeTest() {
+        wakeJob?.cancel()
+        wakeJob = null
+        mutableState.update { it.copy(wakeTest = WakeTest.Idle) }
+    }
+
     fun stop() {
+        stopWakeTest()
         preview?.cancel()
         preview = null
         speaker.release()
