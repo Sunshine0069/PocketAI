@@ -8,7 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,7 +26,7 @@ import com.example.pocketai.ui.PhoneCommandDialog
 import com.example.pocketai.ui.chat.aiErrorMessage
 import com.example.pocketai.ui.chat.speechErrorMessage
 import com.example.pocketai.ui.chat.voiceErrorMessage
-import com.example.pocketai.ui.theme.PocketaiTheme
+import com.example.pocketai.ui.theme.AppTheme
 import com.example.pocketai.ui.voice.VoiceChatRoute
 import com.example.pocketai.viewmodel.*
 
@@ -46,9 +46,9 @@ internal class FloatingChatActivity : ComponentActivity() {
         setContent {
             val running by FloatingAssistantService.running.collectAsStateWithLifecycle()
             LaunchedEffect(running) { if (!running) finish() }
-            PocketaiTheme {
+            AppTheme {
                 PhoneCommandDialog(chat, !textMode)
-                Surface(shape = RoundedCornerShape(26.dp), tonalElevation = 3.dp) {
+                Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 3.dp) {
                     Column(Modifier.width(348.dp).verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (textMode) CompactText(chat, ::finish)
@@ -87,7 +87,7 @@ private fun Bubble(status: String, message: String) {
         Image(remember { portrait(context).asImageBitmap() }, null, Modifier.size(46.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(status, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Surface(shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp),
+            Surface(shape = MaterialTheme.shapes.medium.copy(topStart = CornerSize(4.dp)),
                 color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text(message, Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState()).padding(12.dp),
                     style = MaterialTheme.typography.bodyMedium)

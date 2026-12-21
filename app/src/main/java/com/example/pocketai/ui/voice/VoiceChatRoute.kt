@@ -195,6 +195,7 @@ internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewM
         autoSpeak = true,
         audio = audio,
         speechLevel = { speechLevel.value },
+        listeningLevel = viewModel::listeningLevel,
         onOutput = viewModel::selectVoiceOutput,
         onInterruption = viewModel::setVoiceInterruption,
         captions = captions,

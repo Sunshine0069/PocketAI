@@ -1,5 +1,6 @@
 package com.example.pocketai.ui
 
+import com.example.pocketai.ui.theme.withFeedback
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -21,9 +22,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 internal enum class Glyph(private val path: String) {
+    Music("M9 17V5L20 3V15 M9 9L20 7 M9 17a3.5 3 0 1 1 -7 0a3.5 3 0 1 1 7 0 M20 15a3.5 3 0 1 1 -7 0a3.5 3 0 1 1 7 0"),
+    Globe("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M3 12H21 M12 3C6 8 6 16 12 21C18 16 18 8 12 3Z"),
     History("M3 6H21 M3 12H16 M3 18H12"),
     NewChat("M12 4H6Q3 4 3 7V18Q3 21 6 21H17Q20 21 20 18V12 M9 15L10 11L18.5 2.5Q19.5 1.5 20.5 2.5L21.5 3.5Q22.5 4.5 21.5 5.5L13 14Z"),
     Settings("M3 7H7 M12 7H21 M3 17H12 M17 17H21 M7 7a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0 M12 17a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"),
+    Next("M9 5L16 12L9 19"),
     Back("M20 12H4 M11 5L4 12L11 19"),
     Forward("M6 18L18 6 M7 6H18V17"),
     Send("M12 20V4 M5 11L12 4L19 11"),
@@ -65,7 +69,7 @@ internal fun PocketAction(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
-    IconButton(onClick = onClick, enabled = enabled) {
+    IconButton(onClick = withFeedback(onClick), enabled = enabled) {
         Icon(glyph.vector, stringResource(label), tint = LocalContentColor.current)
     }
 }
@@ -79,22 +83,22 @@ private val glint = PathParser().parsePathString(
 
 @Composable
 internal fun PocketMark(modifier: Modifier = Modifier) {
-    val halo = MaterialTheme.colorScheme.primaryContainer
+    val colors = MaterialTheme.colorScheme
     Canvas(modifier.size(112.dp)) {
         val factor = size.minDimension / 104f
         withTransform({ scale(factor, factor, Offset.Zero) }) {
-            drawCircle(halo, 48f, Offset(52f, 52f))
+            drawCircle(colors.primaryContainer, 48f, Offset(52f, 52f))
             withTransform({ rotate(-8f, Offset(52f, 52f)) }) {
                 drawPath(pocket, Brush.linearGradient(
-                    listOf(Color(0xFF35B998), Color(0xFF006250)),
+                    listOf(colors.inversePrimary, colors.primary),
                     Offset(26f, 18f), Offset(76f, 78f),
                 ))
             }
             withTransform({ translate(53f, 49f) }) { drawPath(glint, Color.White) }
             withTransform({ translate(84f, 20f); scale(0.52f, 0.52f, Offset.Zero) }) {
-                drawPath(glint, Color(0xFFF0AA43))
+                drawPath(glint, colors.secondary)
             }
-            drawCircle(Color(0xFF4FBEA1), 3.5f, Offset(9f, 74f))
+            drawCircle(colors.tertiary, 3.5f, Offset(9f, 74f))
         }
     }
 }

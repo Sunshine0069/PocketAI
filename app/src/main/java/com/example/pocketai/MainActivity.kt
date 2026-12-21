@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 import com.example.pocketai.desktop.DesktopEntry
 import com.example.pocketai.desktop.FloatingAssistantService
 import com.example.pocketai.ui.PocketAiApp
-import com.example.pocketai.ui.theme.PocketaiTheme
+import com.example.pocketai.ui.theme.AppTheme
 
 class MainActivity : ComponentActivity() {
     private val wake get() = (application as PocketAiApplication).container.backgroundWake
@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         wakeRequested = (savedInstanceState == null && DesktopEntry.isVoice(intent)) || wake.claim(intent)
         enableEdgeToEdge()
         setContent {
-            PocketaiTheme {
+            AppTheme(window) {
                 PocketAiApp(wakeRequested = wakeRequested, onWakeHandled = { wakeRequested = false })
             }
         }

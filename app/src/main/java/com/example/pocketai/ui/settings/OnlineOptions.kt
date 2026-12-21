@@ -17,7 +17,7 @@ import com.example.pocketai.R
 import com.example.pocketai.viewmodel.OnlineSettingsViewModel
 
 @Composable
-internal fun OnlineOptionsRoute(model: OnlineSettingsViewModel = viewModel()) {
+internal fun OnlineOptionsRoute(keyDraft: MutableState<String>, model: OnlineSettingsViewModel = viewModel()) {
     val enabled by model.enabled.collectAsStateWithLifecycle()
     val hasKey by model.hasKey.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
@@ -32,7 +32,7 @@ internal fun OnlineOptionsRoute(model: OnlineSettingsViewModel = viewModel()) {
         Switch(checked = enabled, onCheckedChange = null, enabled = !busy)
     }
     if (enabled) {
-        var key by remember { mutableStateOf("") }
+        var key by keyDraft
         Text(stringResource(R.string.online_examples), style = style)
         Text(stringResource(R.string.online_search), style = style)
         OutlinedTextField(

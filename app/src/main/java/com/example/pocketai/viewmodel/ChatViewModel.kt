@@ -72,6 +72,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var lookupCue = ""
     private var voiceJob: Job? = null
     private var turnRecognizer: VoiceRecognizer? = null
+    internal fun listeningLevel(): Float = turnRecognizer?.inputLevel ?: 0f
     private val voiceSession = VoiceSession(
         listen = { partial ->
             voiceAudio.first { !it.switching }

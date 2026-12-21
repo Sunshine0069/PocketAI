@@ -1,5 +1,11 @@
 package com.example.pocketai.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import com.example.pocketai.ui.theme.themeTransition
+import com.example.pocketai.ui.theme.enterPage
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,16 +59,19 @@ fun PocketAiApp(wakeRequested: Boolean = false, onWakeHandled: () -> Unit = {}) 
         showSettings = false
     }
 
-    when {
-        showVoiceChat -> key(voiceEntry) {
-            VoiceChatRoute(onExit = { showVoiceChat = false })
+    Box(Modifier.background(MaterialTheme.colorScheme.surface)
+        .themeTransition().enterPage(showVoiceChat to showSettings)) {
+        when {
+            showVoiceChat -> key(voiceEntry) {
+                VoiceChatRoute(onExit = { showVoiceChat = false })
+            }
+            showSettings -> SettingsRoute(
+                onNavigateBack = { showSettings = false },
+            )
+            else -> ChatRoute(
+                onOpenSettings = { showSettings = true },
+                onOpenVoiceChat = { showVoiceChat = true },
+            )
         }
-        showSettings -> SettingsRoute(
-            onNavigateBack = { showSettings = false },
-        )
-        else -> ChatRoute(
-            onOpenSettings = { showSettings = true },
-            onOpenVoiceChat = { showVoiceChat = true },
-        )
     }
 }

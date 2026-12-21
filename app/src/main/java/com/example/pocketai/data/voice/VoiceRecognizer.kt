@@ -28,6 +28,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withTimeoutOrNull
 
+// Visual range only. Recognition and end-of-speech decisions stay with the system.
+internal fun displayLevel(rmsDb: Float): Float =
+    if (rmsDb.isFinite()) (rmsDb / 12f).coerceIn(0f, 1f) else 0f
+
 sealed interface VoiceInputEvent {
     data class PartialResult(val text: String) : VoiceInputEvent
 
@@ -48,6 +52,8 @@ class VoiceRecognizer(
     private var localRecognizer = false
     private var recognizer: SpeechRecognizer? = null
     private var isRecognizing = false
+    private var rmsLevel = 0f
+    internal val inputLevel: Float get() = if (isRecognizing) rmsLevel else 0f
 
     fun isAvailable(): Boolean {
         return if (offline()) SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
@@ -119,6 +125,7 @@ class VoiceRecognizer(
             return
         }
 
+        rmsLevel = 0f
         isRecognizing = true
         val speechRecognizer = try {
             val local = offline()
@@ -206,11 +213,13 @@ class VoiceRecognizer(
 
         override fun onBeginningOfSpeech() = Unit
 
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            if (isRecognizing) rmsLevel = displayLevel(rmsdB)
+        }
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() { rmsLevel = 0f }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 

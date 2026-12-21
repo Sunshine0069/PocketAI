@@ -13,14 +13,19 @@ private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal)
 )
 
 val Typography = Typography(
-    headlineSmall = type(26, 36, FontWeight.Bold),
-    titleLarge = type(21, 28, FontWeight.Bold),
-    titleMedium = type(17, 24, FontWeight.SemiBold),
+    displayLarge = type(56, 68, FontWeight.SemiBold),
+    displayMedium = type(44, 56, FontWeight.SemiBold),
+    displaySmall = type(36, 46, FontWeight.SemiBold),
+    headlineLarge = type(32, 42, FontWeight.SemiBold),
+    headlineMedium = type(28, 38, FontWeight.SemiBold),
+    headlineSmall = type(24, 34, FontWeight.SemiBold),
+    titleLarge = type(22, 30, FontWeight.SemiBold),
+    titleMedium = type(17, 26, FontWeight.SemiBold),
     titleSmall = type(15, 22, FontWeight.SemiBold),
     bodyLarge = type(16, 26),
-    bodyMedium = type(14, 22),
+    bodyMedium = type(14, 23),
     bodySmall = type(13, 20),
     labelLarge = type(14, 20, FontWeight.Medium),
     labelMedium = type(12, 18, FontWeight.Medium),
-    labelSmall = type(11, 16, FontWeight.Medium),
+    labelSmall = type(12, 17, FontWeight.Medium),
 )

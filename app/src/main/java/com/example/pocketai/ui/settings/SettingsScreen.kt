@@ -1,6 +1,11 @@
 package com.example.pocketai.ui.settings
 
+import com.example.pocketai.ui.theme.enterPage
+import com.example.pocketai.ui.theme.withFeedback
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,6 +27,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import com.example.pocketai.ui.theme.RedGradientButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -89,6 +95,8 @@ fun SettingsRoute(
         }
     }
 
+    // Retain the key across category changes only, never in the saved instance state.
+    val searchKey = remember { mutableStateOf("") }
     val options by viewModel.runtimeOptions.collectAsStateWithLifecycle()
     val ready by viewModel.runtimeReady.collectAsStateWithLifecycle()
     val updating by viewModel.updatingRuntime.collectAsStateWithLifecycle()
@@ -107,7 +115,7 @@ fun SettingsRoute(
         desktopOptions = { DesktopOptions() },
         songs = { SongBookOptions() },
         wakeOptions = { WakeWordOptionsRoute() },
-        onlineOptions = { OnlineOptionsRoute() },
+        onlineOptions = { OnlineOptionsRoute(searchKey) },
         memoryOptions = { MemoryOptionsRoute() },
         onApiKeyChange = viewModel::onApiKeyChange,
         onSaveSettings = viewModel::saveGeneralSettings,
@@ -149,6 +157,11 @@ fun SettingsScreen(
         MemoryOptions(MemoryState(memory = PersonalMemory())) {}
     },
 ) {
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val homeScroll = rememberScrollState()
+    val detailScroll = key(page) { rememberScrollState() }
+    val back: () -> Unit = { if (page == null) onNavigateBack() else page = null }
+    BackHandler(enabled = page != null, onBack = back)
     var confirmRemoval by remember { mutableStateOf<Removal?>(null) }
     confirmRemoval?.let { target ->
         val model = target == Removal.MODEL
@@ -182,7 +195,9 @@ fun SettingsScreen(
         topBar = {
             Column {
                 SettingsTopBar(
-                    onNavigateBack = onNavigateBack,
+                    title = stringResource(page?.title ?: R.string.settings_title),
+                    showSave = page == null || page == SettingsPage.Engine || page == SettingsPage.Cloud,
+                    onNavigateBack = back,
                     onSave = onSaveSettings,
                     canSave = !state.isLoading && !state.isSaving && !state.isLocalModelBusy,
                 )
@@ -206,183 +221,198 @@ fun SettingsScreen(
                     .padding(innerPadding)
                     .fillMaxSize()
                     .imePadding()
-                    .verticalScroll(rememberScrollState())
+                    .enterPage(page)
+                    .verticalScroll(if (page == null) homeScroll else detailScroll)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                SettingsSection(Glyph.Settings, stringResource(R.string.settings_engine_label)) {
-                    val remoteAvailable = AiEngineType.REMOTE in state.availableEngines
-                    val localAvailable = AiEngineType.LOCAL in state.availableEngines
-                    EngineOption(
-                        label = stringResource(R.string.chat_remote_model),
-                        description = stringResource(R.string.settings_engine_remote_description),
-                        selected = state.selectedEngine == AiEngineType.REMOTE,
-                        enabled = !state.isSaving && !state.isLocalModelBusy && remoteAvailable,
-                        onClick = { onEngineChange(AiEngineType.REMOTE) },
-                    )
-                    EngineOption(
-                        label = stringResource(R.string.chat_local_model),
-                        description = stringResource(
-                            if (localAvailable) {
-                                R.string.settings_engine_local_description_available
-                            } else {
-                                R.string.settings_engine_local_description_unavailable
-                            },
-                        ),
-                        selected = state.selectedEngine == AiEngineType.LOCAL,
-                        enabled = !state.isSaving && !state.isLocalModelBusy && localAvailable,
-                        onClick = { onEngineChange(AiEngineType.LOCAL) },
-                    )
-                    if (!state.isSelectedEngineAvailable) {
-                        Text(
-                            text = stringResource(R.string.settings_engine_unavailable_warning),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
+                when (page) {
+                    null -> SettingsHome(state) { page = it }
+                    SettingsPage.Appearance -> AppearanceOptions()
+                    SettingsPage.Engine -> {
+                        SettingsSection(Glyph.Settings, stringResource(R.string.settings_engine_label)) {
+                            val remoteAvailable = AiEngineType.REMOTE in state.availableEngines
+                            val localAvailable = AiEngineType.LOCAL in state.availableEngines
+                            EngineOption(
+                                label = stringResource(R.string.chat_remote_model),
+                                description = stringResource(R.string.settings_engine_remote_description),
+                                selected = state.selectedEngine == AiEngineType.REMOTE,
+                                enabled = !state.isSaving && !state.isLocalModelBusy && remoteAvailable,
+                                onClick = { onEngineChange(AiEngineType.REMOTE) },
+                            )
+                            EngineOption(
+                                label = stringResource(R.string.chat_local_model),
+                                description = stringResource(
+                                    if (localAvailable) {
+                                        R.string.settings_engine_local_description_available
+                                    } else {
+                                        R.string.settings_engine_local_description_unavailable
+                                    },
+                                ),
+                                selected = state.selectedEngine == AiEngineType.LOCAL,
+                                enabled = !state.isSaving && !state.isLocalModelBusy && localAvailable,
+                                onClick = { onEngineChange(AiEngineType.LOCAL) },
+                            )
+                            if (!state.isSelectedEngineAvailable) {
+                                Text(
+                                    text = stringResource(R.string.settings_engine_unavailable_warning),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                    SettingsPage.Desktop -> {
+                        SettingsSection(Glyph.Phone, stringResource(R.string.desktop_title)) {
+                            desktopOptions()
+                        }
+                    }
+                    SettingsPage.Online -> {
+                        SettingsSection(Glyph.Cloud, stringResource(R.string.online_title)) {
+                            onlineOptions()
+                        }
+                    }
+                    SettingsPage.Memory -> {
+                        SettingsSection(Glyph.Idea, stringResource(R.string.memory_title)) {
+                            memoryOptions()
+                        }
+                    }
+                    SettingsPage.Voice -> {
+                        SettingsSection(Glyph.Sound, stringResource(R.string.settings_voice_group)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().toggleable(
+                                    value = state.autoSpeak,
+                                    enabled = !state.isSaving,
+                                    role = Role.Switch,
+                                    onValueChange = onAutoSpeakChange,
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.settings_auto_speak_label))
+                                    Text(
+                                        stringResource(R.string.settings_voice_hint),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(checked = state.autoSpeak, onCheckedChange = null, enabled = !state.isSaving)
+                            }
+                            voiceOptions()
+                        }
+                    }
+                    SettingsPage.Songs -> {
+                        SettingsSection(Glyph.Sound, stringResource(R.string.songs_title)) { songs() }
+                    }
+                    SettingsPage.Wake -> {
+                        SettingsSection(Glyph.Mic, stringResource(R.string.wake_title)) {
+                            wakeOptions()
+                        }
+                    }
+                    SettingsPage.Local -> {
+                        LocalModelSection(
+                            state = state,
+                            spec = modelSpec,
+                            runtimeOptions = runtimeOptions,
+                            onPickModelFile = onPickLocalModelFile,
+                            onDownloadModel = onDownloadLocalModel,
+                            onCancelOperation = onCancelLocalModelOperation,
+                            onDeleteModel = { confirmRemoval = Removal.MODEL },
                         )
                     }
-                }
+                    SettingsPage.Cloud -> {
+                        SettingsSection(Glyph.Cloud, stringResource(R.string.settings_cloud_config)) {
+                            OutlinedTextField(
+                                value = state.baseUrl,
+                                onValueChange = onBaseUrlChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !state.isSaving,
+                                label = {
+                                    Text(text = stringResource(R.string.settings_base_url_label))
+                                },
+                                supportingText = {
+                                    Text(text = stringResource(R.string.settings_base_url_hint))
+                                },
+                                singleLine = true,
+                            )
+                            ModelNameDropdown(
+                                selectedModel = state.modelName,
+                                enabled = !state.isSaving,
+                                onModelSelected = onModelNameChange,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
-                SettingsSection(Glyph.Phone, stringResource(R.string.desktop_title)) {
-                    desktopOptions()
-                }
-
-                SettingsSection(Glyph.Cloud, stringResource(R.string.online_title)) {
-                    onlineOptions()
-                }
-
-                SettingsSection(Glyph.Idea, stringResource(R.string.memory_title)) {
-                    memoryOptions()
-                }
-
-                SettingsSection(Glyph.Sound, stringResource(R.string.settings_voice_group)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().toggleable(
-                            value = state.autoSpeak,
-                            enabled = !state.isSaving,
-                            role = Role.Switch,
-                            onValueChange = onAutoSpeakChange,
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_auto_speak_label))
+                        SettingsSection(Glyph.Key, stringResource(R.string.settings_api_key_section)) {
                             Text(
-                                stringResource(R.string.settings_voice_hint),
+                                text = stringResource(
+                                    if (state.hasApiKey) {
+                                        R.string.settings_api_key_saved
+                                    } else {
+                                        R.string.settings_api_key_missing
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (state.hasApiKey) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            OutlinedTextField(
+                                value = state.apiKeyInput,
+                                onValueChange = onApiKeyChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !state.isSaving,
+                                label = {
+                                    Text(text = stringResource(R.string.settings_api_key_label))
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(
+                                            if (state.hasApiKey) {
+                                                R.string.settings_api_key_new_placeholder
+                                            } else {
+                                                R.string.settings_api_key_placeholder
+                                            },
+                                        ),
+                                    )
+                                },
+                                singleLine = true,
+                                supportingText = { Text(stringResource(R.string.settings_key_save_hint)) },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Button(
+                                    onClick = onSaveApiKey,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    enabled = !state.isSaving && state.apiKeyInput.isNotBlank(),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(text = stringResource(R.string.settings_save_api_key))
+                                }
+                                OutlinedButton(
+                                    onClick = { confirmRemoval = Removal.KEY },
+                                    enabled = !state.isSaving && state.hasApiKey,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(text = stringResource(R.string.settings_clear_api_key))
+                                }
+                            }
+
+                            Text(
+                                text = stringResource(R.string.settings_api_key_security_note),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(checked = state.autoSpeak, onCheckedChange = null, enabled = !state.isSaving)
                     }
-                    voiceOptions()
-                }
-
-                SettingsSection(Glyph.Sound, stringResource(R.string.songs_title)) { songs() }
-
-                SettingsSection(Glyph.Mic, stringResource(R.string.wake_title)) {
-                    wakeOptions()
-                }
-
-                LocalModelSection(
-                    state = state,
-                    spec = modelSpec,
-                    runtimeOptions = runtimeOptions,
-                    onPickModelFile = onPickLocalModelFile,
-                    onDownloadModel = onDownloadLocalModel,
-                    onCancelOperation = onCancelLocalModelOperation,
-                    onDeleteModel = { confirmRemoval = Removal.MODEL },
-                )
-
-                SettingsSection(Glyph.Cloud, stringResource(R.string.settings_cloud_config)) {
-                    OutlinedTextField(
-                        value = state.baseUrl,
-                        onValueChange = onBaseUrlChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !state.isSaving,
-                        label = {
-                            Text(text = stringResource(R.string.settings_base_url_label))
-                        },
-                        supportingText = {
-                            Text(text = stringResource(R.string.settings_base_url_hint))
-                        },
-                        singleLine = true,
-                    )
-                    ModelNameDropdown(
-                        selectedModel = state.modelName,
-                        enabled = !state.isSaving,
-                        onModelSelected = onModelNameChange,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                SettingsSection(Glyph.Key, stringResource(R.string.settings_api_key_section)) {
-                    Text(
-                        text = stringResource(
-                            if (state.hasApiKey) {
-                                R.string.settings_api_key_saved
-                            } else {
-                                R.string.settings_api_key_missing
-                            },
-                        ),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (state.hasApiKey) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    OutlinedTextField(
-                        value = state.apiKeyInput,
-                        onValueChange = onApiKeyChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !state.isSaving,
-                        label = {
-                            Text(text = stringResource(R.string.settings_api_key_label))
-                        },
-                        placeholder = {
-                            Text(
-                                text = stringResource(
-                                    if (state.hasApiKey) {
-                                        R.string.settings_api_key_new_placeholder
-                                    } else {
-                                        R.string.settings_api_key_placeholder
-                                    },
-                                ),
-                            )
-                        },
-                        singleLine = true,
-                        supportingText = { Text(stringResource(R.string.settings_key_save_hint)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Button(
-                            onClick = onSaveApiKey,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            enabled = !state.isSaving && state.apiKeyInput.isNotBlank(),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(text = stringResource(R.string.settings_save_api_key))
-                        }
-                        OutlinedButton(
-                            onClick = { confirmRemoval = Removal.KEY },
-                            enabled = !state.isSaving && state.hasApiKey,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(text = stringResource(R.string.settings_clear_api_key))
-                        }
-                    }
-
-                    Text(
-                        text = stringResource(R.string.settings_api_key_security_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
@@ -391,15 +421,15 @@ fun SettingsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsTopBar(onNavigateBack: () -> Unit, onSave: () -> Unit, canSave: Boolean) {
+private fun SettingsTopBar(title: String, showSave: Boolean, onNavigateBack: () -> Unit, onSave: () -> Unit, canSave: Boolean) {
     TopAppBar(
         title = {
-            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
+            Text(title, style = MaterialTheme.typography.titleLarge)
         },
         navigationIcon = { PocketAction(Glyph.Back, R.string.settings_back, onNavigateBack) },
         actions = {
-            Button(
-                onClick = onSave,
+            if (showSave) RedGradientButton(
+                onClick = withFeedback(onSave),
                 enabled = canSave,
                 modifier = Modifier.padding(end = 12.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),

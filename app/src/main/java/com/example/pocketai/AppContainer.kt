@@ -146,6 +146,7 @@ class AppContainer(context: Context) {
         return VoiceRecognizer(applicationContext, offline = ::offlineVoice)
     }
 
+    internal val appearance by lazy { com.example.pocketai.data.local.AppearanceRepository(applicationContext.settingsDataStore) }
     internal val wakeWordPreferences by lazy { WakeWordPreferences(applicationContext.settingsDataStore) }
     internal val wakeWordEngine by lazy { WakeWordEngine(applicationContext) }
     internal val backgroundWake by lazy { BackgroundWakeController(applicationContext) }

@@ -1,5 +1,8 @@
 package com.example.pocketai.ui.voice
 
+import com.example.pocketai.ui.theme.LocalAppearance
+import com.example.pocketai.ui.theme.feedback
+import com.example.pocketai.data.local.MotionMode
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -27,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -47,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import com.example.pocketai.R
 import com.example.pocketai.viewmodel.VoiceStage
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,8 +61,13 @@ internal fun VoiceOrb(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     expression: XiaoYueExpression = XiaoYueExpression.Gentle,
+    accent: Color = MaterialTheme.colorScheme.voiceAccent(stage, expression == XiaoYueExpression.Singing, false),
+    listeningLevel: () -> Float = { 0f },
     speechLevel: () -> Float = { 0f },
 ) {
+    val mode = LocalAppearance.current.motion
+    val saver = mode == MotionMode.Saver
+    val tick = feedback()
     val muted = stage == VoiceStage.Muted
     val thinking = stage == VoiceStage.Thinking
     val action = stringResource(when (stage) {
@@ -93,7 +101,7 @@ internal fun VoiceOrb(
     val shy = animateFloatAsState(if (expression == XiaoYueExpression.Shy) 1f else 0f, tween(360), label = "blush")
     val input = rememberUpdatedState(speechLevel)
     // Keep audio updates out of composition and stop sampling immediately on playback exit.
-    val mouth = if (!preview && stage == VoiceStage.Speaking) produceState(0f) {
+    val mouth = if (!preview && !saver && stage == VoiceStage.Speaking) produceState(0f) {
         var previous = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
@@ -116,7 +124,7 @@ internal fun VoiceOrb(
         animationSpec = tween(360),
         label = "head tilt",
     )
-    val transition = if (muted) null else rememberInfiniteTransition(label = "voice orb")
+    val transition = if (muted || saver) null else rememberInfiniteTransition(label = "voice orb")
     val clock = transition?.animateFloat(
         initialValue = 0f, targetValue = FACE_CYCLE_MS.toFloat(),
         animationSpec = infiniteRepeatable(tween(FACE_CYCLE_MS, easing = LinearEasing)),
@@ -135,12 +143,13 @@ internal fun VoiceOrb(
         ),
         label = "voice phase",
     )
-    val accent = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
+    val glint = MaterialTheme.colorScheme.secondary
     Box(
         modifier = modifier
             .clip(CircleShape)
             .clickable(role = Role.Button) {
-                scope.launch {
+                tick()
+                if (!saver) scope.launch {
                     tap.animateTo(1f, tween(95))
                     tap.animateTo(0f, tween(330))
                 }
@@ -153,9 +162,12 @@ internal fun VoiceOrb(
                 val mask = Path().apply { addOval(Rect(center, radius * 1.13f)) }
                 val rim = Stroke(1.dp.toPx())
                 val highlight = Brush.sweepGradient(
-                    listOf(Color(0xFFFFA196), Color(0xFFC44D78), Color(0xFF966CD5),
-                        Color(0xFFF2BCBE), Color(0xFFFFA196)), center
+                    listOf(accent, glint, accent.copy(alpha = .4f), accent), center
                 )
+                val orbit = radius * 1.245f
+                val arcOrigin = center - Offset(orbit, orbit)
+                val arcSize = Size(orbit * 2, orbit * 2)
+                val track = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
                 val trim = Stroke(radius * .018f)
                 val sides = intArrayOf(-1, 1)
                 val aura = Brush.radialGradient(
@@ -172,10 +184,27 @@ internal fun VoiceOrb(
                     } else 0f
                     val response = if (muted) 0f else tap.value
                     drawCircle(aura)
-                    val wave = 1.20f + .025f * pulse + .065f * level + .045f * response
+                    val energy = if (stage == VoiceStage.Listening) listeningLevel() else level
+                    val wave = 1.18f + .025f * pulse + .065f * energy + .045f * response
                     drawCircle(accent.copy(alpha = .25f), radius * wave, style = rim)
                     drawCircle(accent.copy(alpha = .12f), radius * (wave + .065f), style = rim)
+                    if (!muted && mode == MotionMode.Detailed) {
+                        rotate(t * 180f / PI.toFloat()) {
+                            repeat(24) { index ->
+                                rotate(index * 15f) {
+                                    val start = center + Offset(0f, -radius * 1.28f)
+                                    drawLine(glint, start, start - Offset(0f, radius * (if (index % 3 == 0) .055f else .02f)),
+                                        1.dp.toPx(), alpha = .65f)
+                                }
+                            }
+                        }
+                    }
                     if (!muted) {
+                        val angle = if (thinking) t * 180f / PI.toFloat() else pulse * 10f
+                        for (i in 0..2) {
+                            drawArc(accent, angle + i * 120f - 30f, 22f + energy * 39f, false,
+                                arcOrigin, arcSize, alpha = .84f, style = track)
+                        }
                         rotate(if (thinking) t * 180f / PI.toFloat() else pulse * 9f) {
                             for (side in sides) {
                                 val dot = center + Offset(.89f, .89f) * (side * radius)
@@ -216,29 +245,6 @@ internal fun VoiceOrb(
                         }
                         if (muted) drawCircle(accent.copy(alpha = .42f), r, style = rim)
                         else drawCircle(highlight, r, style = trim)
-                        if (thinking) {
-                            val base = center + Offset(0f, r * .89f)
-                            drawLine(Color(0xFF841C39), base - Offset(.16f * r, 0f),
-                                base + Offset(.16f * r, 0f), r * .22f, StrokeCap.Round)
-                            for (i in -1..1) {
-                                val rise = sin(2f * t - i * 1.1f).coerceAtLeast(0f)
-                                drawCircle(Color.White, r * (.027f + .009f * rise),
-                                    base + Offset(i * .105f * r, (.012f - .04f * rise) * r))
-                            }
-                        }
-                        if (stage == VoiceStage.Speaking || stage == VoiceStage.Listening) {
-                            val base = center + Offset(0f, r * 0.89f)
-                            val height = radius * 0.145f
-                            drawLine(Color(0xFF841C39), base - Offset(height * 1.9f, 0f),
-                                base + Offset(height * 1.9f, 0f), height * 2, StrokeCap.Round)
-                            for (i in -4..4) {
-                                val x = base + Offset(i * height * 0.49f, 0f)
-                                val volume = if (stage == VoiceStage.Listening) 0.32f else level
-                                val half = height * (0.10f + volume * 0.63f * abs(sin(t * 4 + i * 0.9f)))
-                                drawLine(Color.White, x - Offset(0f, half), x + Offset(0f, half),
-                                    height * 0.17f, StrokeCap.Round)
-                            }
-                        }
                     }
                 }
             },

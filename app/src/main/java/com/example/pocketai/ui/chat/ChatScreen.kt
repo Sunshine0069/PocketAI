@@ -1,5 +1,9 @@
 package com.example.pocketai.ui.chat
 
+import com.example.pocketai.ui.theme.pressScale
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.example.pocketai.ui.theme.enterPage
+import com.example.pocketai.ui.theme.withFeedback
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
@@ -11,9 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -36,14 +38,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.example.pocketai.ui.theme.RedGradientButton
+import com.example.pocketai.ui.theme.RedGradient
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -277,6 +288,9 @@ fun ChatScreen(
         return
     }
 
+    val inputFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val searchPrefix = stringResource(R.string.chat_draft_web)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -292,7 +306,8 @@ fun ChatScreen(
         bottomBar = {
             ChatInputBar(
                 value = state.input,
-                canSend = state.canSend,
+                inputFocus = inputFocus,
+                canSend = state.canSend && state.input.trim() != searchPrefix,
                 isGenerating = state.isGenerating,
                 showPlayback = state.hasPlayback && !state.isGenerating,
                 isListening = state.isListening,
@@ -315,9 +330,6 @@ fun ChatScreen(
                 .padding(innerPadding)
                 .fillMaxSize(),
         ) {
-            if (state.isGenerating) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
             if (!state.isSelectedEngineAvailable) {
                 EngineUnavailableBanner(onOpenSettings = onOpenSettings)
             }
@@ -334,9 +346,15 @@ fun ChatScreen(
                 }
 
                 state.messages.isEmpty() -> {
-                    EmptyChatState(
-                        showSuggestions = state.input.isBlank() && !state.isListening,
-                        onSuggestion = onInputChange,
+                    ChatWelcome(
+                        draft = state.input,
+                        listening = state.isListening,
+                        onVoice = onOpenVoiceChat,
+                        onDraft = { draft ->
+                            onInputChange(draft)
+                            inputFocus.requestFocus()
+                            keyboard?.show()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -674,7 +692,7 @@ private fun ConversationErrorBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
@@ -722,7 +740,7 @@ private fun EngineUnavailableBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
@@ -746,76 +764,6 @@ private fun EngineUnavailableBanner(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun EmptyChatState(
-    showSuggestions: Boolean,
-    onSuggestion: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        PocketMark()
-        Spacer(Modifier.height(20.dp))
-        Text(
-            stringResource(R.string.chat_empty_title),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            stringResource(if (showSuggestions) R.string.chat_empty_subtitle else R.string.chat_empty_draft),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (showSuggestions) {
-            Spacer(Modifier.height(28.dp))
-            Column(
-                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                PromptSuggestion(Glyph.Idea, R.string.chat_prompt_idea, onSuggestion)
-                PromptSuggestion(Glyph.Calendar, R.string.chat_prompt_plan, onSuggestion)
-                PromptSuggestion(Glyph.Pen, R.string.chat_prompt_write, onSuggestion)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PromptSuggestion(icon: Glyph, textRes: Int, onSelect: (String) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val text = stringResource(textRes)
-    val (background, tint) = when (icon) {
-        Glyph.Idea -> colors.secondaryContainer to colors.onSecondaryContainer
-        Glyph.Pen -> colors.tertiaryContainer to colors.onTertiaryContainer
-        else -> colors.primaryContainer to colors.primary
-    }
-    Surface(
-        onClick = { onSelect(text) },
-        shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerLowest,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(36.dp).background(background, MaterialTheme.shapes.extraSmall), Alignment.Center) {
-                Icon(icon.vector, null, Modifier.size(20.dp), tint)
-            }
-            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Icon(Glyph.Forward.vector, null, Modifier.size(18.dp), colors.onSurfaceVariant)
         }
     }
 }
@@ -875,10 +823,12 @@ private fun MessageList(
                     onRepeat = onRepeatReply?.takeIf { message.id == messages.last().id },
                 )
             }
-            if (pendingReply != null) {
+            if (isGenerating && pendingReply?.content.isNullOrBlank()) {
+                item(key = "thinking") { ThinkingIndicator() }
+            } else if (pendingReply != null) {
                 item(key = pendingReply.id, contentType = ChatRole.ASSISTANT) {
                     Column {
-                        ChatMessageBubble(message = pendingReply, renderMarkdown = false)
+                        ChatMessageBubble(message = pendingReply, renderMarkdown = false, streaming = isGenerating)
                         if (!isGenerating) {
                             Text(
                                 text = stringResource(R.string.chat_partial_reply),
@@ -905,7 +855,7 @@ private fun MessageList(
             }
         }
         if (!following && !dragged) {
-            Button(
+            RedGradientButton(
                 onClick = { following = true },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
             ) {
@@ -920,35 +870,27 @@ private fun ChatMessageBubble(
     message: ChatMessage,
     onRepeat: (() -> Unit)? = null,
     renderMarkdown: Boolean = true,
+    streaming: Boolean = false,
 ) {
     val context = LocalContext.current
     var showActions by remember(message.id) { mutableStateOf(false) }
     val actionsLabel = stringResource(R.string.chat_actions)
     val isUser = message.role == ChatRole.USER
+    val layout = remember(message.id) { mutableStateOf<TextLayoutResult?>(null) }
     val bubbleColor = when (message.role) {
         ChatRole.USER -> MaterialTheme.colorScheme.primary
         ChatRole.ASSISTANT -> MaterialTheme.colorScheme.surfaceContainerLowest
         ChatRole.SYSTEM -> MaterialTheme.colorScheme.secondaryContainer
     }
     val contentColor = when (message.role) {
-        ChatRole.USER -> MaterialTheme.colorScheme.onPrimary
+        ChatRole.USER -> Color.White
         ChatRole.ASSISTANT -> MaterialTheme.colorScheme.onSurface
         ChatRole.SYSTEM -> MaterialTheme.colorScheme.onSecondaryContainer
     }
     val bubbleShape = if (isUser) {
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomEnd = 4.dp,
-            bottomStart = 20.dp,
-        )
+        MaterialTheme.shapes.medium.copy(bottomEnd = CornerSize(4.dp))
     } else {
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = 20.dp,
-            bottomEnd = 20.dp,
-            bottomStart = 4.dp,
-        )
+        MaterialTheme.shapes.medium.copy(bottomStart = CornerSize(4.dp))
     }
 
     Row(
@@ -960,7 +902,7 @@ private fun ChatMessageBubble(
     ) {
         Box {
             Surface(
-                modifier = Modifier.widthIn(max = 520.dp),
+                modifier = Modifier.widthIn(max = 520.dp).enterPage(message.id, message = true),
                 border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shape = bubbleShape,
                 color = bubbleColor,
@@ -972,12 +914,16 @@ private fun ChatMessageBubble(
                     } else {
                         AnnotatedString(message.content)
                     },
-                    modifier = Modifier.combinedClickable(
+                    onTextLayout = { if (streaming) layout.value = it },
+                    modifier = Modifier.then(
+                        if (isUser) Modifier.background(RedGradient) else Modifier
+                    ).combinedClickable(
                         onClickLabel = actionsLabel,
                         onLongClickLabel = actionsLabel,
                         onClick = { showActions = true },
                         onLongClick = { showActions = true },
-                    ).padding(horizontal = 14.dp, vertical = 10.dp),
+                    ).padding(horizontal = 16.dp, vertical = 12.dp)
+                        .then(if (streaming) Modifier.streamingCursor { layout.value } else Modifier),
                     style = MaterialTheme.typography.bodyLarge,
                     color = contentColor,
                 )
@@ -1029,6 +975,7 @@ private fun formattedReply(source: String): AnnotatedString {
 
 @Composable
 private fun ChatInputBar(
+    inputFocus: FocusRequester,
     value: String,
     canSend: Boolean,
     isGenerating: Boolean,
@@ -1044,13 +991,20 @@ private fun ChatInputBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    // Keep IME composition while typing and place the cursor after externally inserted drafts.
+    var editor by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val current = if (editor.text == value) editor else TextFieldValue(value, TextRange(value.length))
+    SideEffect { if (editor != current) editor = current }
+    val outline = if (isListening || value.isNotBlank()) colors.primary else colors.outlineVariant
     Surface(
-        modifier = modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(28.dp),
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = colors.surfaceContainerLowest,
         contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, if (isListening) colors.primary else colors.outlineVariant),
-        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+            outline, colors.outlineVariant, colors.secondary.copy(alpha = .5f),
+        ))),
+        shadowElevation = 6.dp,
     ) {
         Column {
             if (isListening || showPlayback) {
@@ -1078,7 +1032,7 @@ private fun ChatInputBar(
             ) {
                 IconButton(
                     enabled = isListening || voiceEnabled,
-                    onClick = onMicrophoneClick,
+                    onClick = withFeedback(onMicrophoneClick),
                 ) {
                     Icon(
                         if (isListening) Glyph.Done.vector else Glyph.Mic.vector,
@@ -1086,9 +1040,12 @@ private fun ChatInputBar(
                     )
                 }
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier.weight(1f),
+                    value = current,
+                    onValueChange = { next ->
+                        editor = next
+                        if (next.text != value) onValueChange(next.text)
+                    },
+                    modifier = Modifier.weight(1f).focusRequester(inputFocus),
                     enabled = !isListening,
                     maxLines = 5,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
@@ -1108,7 +1065,7 @@ private fun ChatInputBar(
                         }
                     },
                 )
-                IconButton(onClick = onOpenVoiceChat, enabled = voiceEnabled && !isListening) {
+                IconButton(onClick = withFeedback(onOpenVoiceChat), enabled = voiceEnabled && !isListening) {
                     Icon(
                         Glyph.Headphones.vector,
                         stringResource(R.string.voice_chat_title),
@@ -1116,10 +1073,15 @@ private fun ChatInputBar(
                             else colors.onSurface.copy(alpha = 0.38f),
                     )
                 }
+                val presses = remember { MutableInteractionSource() }
                 FilledIconButton(
-                    onClick = if (isGenerating) onStop else onSend,
+                    modifier = Modifier.pressScale(presses),
+                    interactionSource = presses,
+                    onClick = withFeedback(if (isGenerating) onStop else onSend),
                     enabled = isGenerating || canSend,
                     colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
                         disabledContainerColor = colors.surfaceContainerHigh,
                         disabledContentColor = colors.onSurfaceVariant.copy(alpha = 0.65f),
                     ),
@@ -1177,7 +1139,7 @@ private fun ErrorBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
