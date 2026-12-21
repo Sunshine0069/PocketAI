@@ -42,6 +42,10 @@ class SettingsRepositoryImpl(
         )
     }
 
+    suspend fun saveChatSpeech(enabled: Boolean) {
+        dataStore.edit { it[AUTO_SPEAK_KEY] = enabled }
+    }
+
     override suspend fun saveSettings(
         baseUrl: String,
         modelName: String,

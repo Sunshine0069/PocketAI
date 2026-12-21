@@ -21,6 +21,28 @@ import org.junit.Test
 
 class VoiceStageTest {
     @Test
+    fun handsFreeWaitsThroughSilenceAndStillStopsOnNetworkFailure() = runBlocking {
+        var calls = 0
+        val questions = mutableListOf<String>()
+        val session = VoiceSession(
+            listen = {
+                when (++calls) {
+                    1, 2, 3 -> VoiceInputEvent.Error(VoiceInputError.NO_MATCH)
+                    4 -> VoiceInputEvent.FinalResult("北京天气")
+                    else -> VoiceInputEvent.Error(VoiceInputError.NETWORK)
+                }
+            },
+            reply = { questions.add(it); "晴" },
+            awaitPlayback = { null },
+            handsFree = { true },
+            settleMillis = 0,
+        )
+        session.run()
+        assertEquals(listOf("北京天气"), questions)
+        assertEquals(VoiceInputError.NETWORK, session.state.value.inputError)
+    }
+
+    @Test
     fun interruptedOpeningIsConsumedOnceBeforeNormalListening() = runBlocking {
         val calls = mutableListOf<String>()
         val session = VoiceSession(

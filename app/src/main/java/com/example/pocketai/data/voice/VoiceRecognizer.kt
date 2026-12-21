@@ -38,17 +38,20 @@ sealed interface VoiceInputEvent {
 
 class VoiceRecognizer(
     context: Context,
+    private val offline: () -> Boolean = { false },
     private val languageTag: String = Locale.SIMPLIFIED_CHINESE.toLanguageTag(),
 ) {
     private val applicationContext = context.applicationContext
     private val _events = MutableSharedFlow<VoiceInputEvent>(extraBufferCapacity = 16)
     val events: Flow<VoiceInputEvent> = _events.asSharedFlow()
 
+    private var localRecognizer = false
     private var recognizer: SpeechRecognizer? = null
     private var isRecognizing = false
 
     fun isAvailable(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(applicationContext)
+        return if (offline()) SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
+        else SpeechRecognizer.isRecognitionAvailable(applicationContext)
     }
 
     // Use a fresh instance per conversation turn so late callbacks cannot enter the next turn.
@@ -118,9 +121,14 @@ class VoiceRecognizer(
 
         isRecognizing = true
         val speechRecognizer = try {
-            recognizer ?: SpeechRecognizer
-                .createSpeechRecognizer(applicationContext)
-                .also { created ->
+            val local = offline()
+            if (localRecognizer != local) {
+                recognizer?.destroy()
+                recognizer = null
+                localRecognizer = local
+            }
+            recognizer ?: (if (local) SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
+                else SpeechRecognizer.createSpeechRecognizer(applicationContext)).also { created ->
                     created.setRecognitionListener(listener)
                     recognizer = created
                 }

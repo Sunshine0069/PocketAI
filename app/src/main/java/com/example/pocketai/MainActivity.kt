@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.pocketai.desktop.DesktopEntry
+import com.example.pocketai.desktop.FloatingAssistantService
 import com.example.pocketai.ui.PocketAiApp
 import com.example.pocketai.ui.theme.PocketaiTheme
 
@@ -18,10 +20,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (wake.claim(intent)) wakeRequested = true
+        if (DesktopEntry.isVoice(intent) || wake.claim(intent)) wakeRequested = true
     }
 
     override fun onStart() {
+        FloatingAssistantService.appVisible.value = true
         wake.windowStarted()
         super.onStart()
     }
@@ -38,11 +41,12 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         wake.windowStopped(isChangingConfigurations)
+        if (!isChangingConfigurations) FloatingAssistantService.appVisible.value = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        wakeRequested = wake.claim(intent)
+        wakeRequested = (savedInstanceState == null && DesktopEntry.isVoice(intent)) || wake.claim(intent)
         enableEdgeToEdge()
         setContent {
             PocketaiTheme {

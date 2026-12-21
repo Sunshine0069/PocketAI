@@ -9,6 +9,7 @@ import com.example.pocketai.model.AiException
 import com.example.pocketai.model.ChatMessage
 import com.example.pocketai.model.ChatRole
 import com.example.pocketai.model.LocalModelState
+import com.example.pocketai.model.LocalModelSpec
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -49,7 +50,11 @@ internal class LocalAiEngine(
 
     override fun stream(messages: List<ChatMessage>): Flow<String> = flow {
         engineCache.withEngine(::installedModelPath) { runtime ->
-            emitAll(localReplyFlow { LiteRtSession(messages, runtime) })
+            val spec = modelRepository.installedModel()?.spec
+            emitAll(localReplyFlow {
+                if (spec == LocalModelSpec.QWEN25_1_5B) Qwen25Session(messages, runtime)
+                else LiteRtSession(messages, runtime)
+            })
         }
     }.catch { error ->
         when (error) {
@@ -134,20 +139,38 @@ internal class LocalAiEngine(
     }
 
     companion object {
-        fun createCache(cacheDir: File) = LocalEngineCache(
+        fun createCache(cacheDir: File, preferGpu: () -> Boolean = { false }) = LocalEngineCache(
             create = { path ->
                 if (!cacheDir.isDirectory && !cacheDir.mkdirs() && !cacheDir.isDirectory) {
                     throw AiException(AiError(AiErrorKind.LOCAL_MODEL_LOAD_FAILED))
                 }
-                Engine(
-                    EngineConfig(
+                fun load(gpu: Boolean): Engine {
+                    val engine = Engine(EngineConfig(
                         modelPath = path,
-                        backend = Backend.CPU(),
+                        backend = if (gpu) Backend.GPU() else Backend.CPU(),
                         cacheDir = cacheDir.absolutePath,
-                    ),
-                )
+                    ))
+                    try {
+                        engine.initialize()
+                        return engine
+                    } catch (failure: Throwable) {
+                        runCatching { engine.close() }
+                        throw failure
+                    }
+                }
+                // The 1.5B multi-prefill artifact can terminate the process on GPU
+                // before Kotlin gets an exception. Select CPU before native init.
+                if (File(path).name == LocalModelSpec.QWEN25_1_5B.fileName || !preferGpu()) load(false) else try {
+                    load(true)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    load(false)
+                } catch (_: LinkageError) {
+                    load(false)
+                }
             },
-            initialize = { it.initialize() },
+            initialize = {},
         )
 
         const val MAX_OUTPUT_TOKENS = 256

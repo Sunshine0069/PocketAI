@@ -10,6 +10,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pocketai.desktop.FloatingAssistantService
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pocketai.viewmodel.ChatViewModel
 import kotlinx.coroutines.flow.first
@@ -24,10 +26,19 @@ fun PocketAiApp(wakeRequested: Boolean = false, onWakeHandled: () -> Unit = {}) 
     var showVoiceChat by rememberSaveable { mutableStateOf(false) }
 
     var voiceEntry by rememberSaveable { mutableStateOf(0) }
+    val chat: ChatViewModel = viewModel()
+    val changed by FloatingAssistantService.changedConversation.collectAsStateWithLifecycle()
+    LaunchedEffect(changed) {
+        changed?.let {
+            chat.refreshFloatingConversation(it)
+            FloatingAssistantService.changedConversation.compareAndSet(it, null)
+        }
+    }
+    PhoneCommandDialog(chat, showVoiceChat)
     if (wakeRequested) {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
-        val chat: ChatViewModel = viewModel()
         LaunchedEffect(lifecycle) {
+            chat.dismissPhoneCommand()
             lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
             chat.closeConversationList()
             chat.dismissCloudRequest()

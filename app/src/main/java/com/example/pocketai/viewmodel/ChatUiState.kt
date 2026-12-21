@@ -1,5 +1,9 @@
 package com.example.pocketai.viewmodel
 
+import com.example.pocketai.domain.tools.PhoneCommands
+import com.example.pocketai.domain.chat.HumIntent
+import com.example.pocketai.domain.chat.SongRequest
+import com.example.pocketai.model.ChatRole
 import com.example.pocketai.model.AiEngineType
 import com.example.pocketai.model.AiError
 import com.example.pocketai.model.ChatMessage
@@ -37,9 +41,18 @@ data class ChatUiState(
         get() = selectedEngine == AiEngineType.REMOTE && messages.isNotEmpty() &&
             (currentConversationId == null || currentConversationId != cloudSessionId)
 
+    internal fun shouldSpeak(voiceTurn: Boolean, chatVisible: Boolean): Boolean =
+        voiceTurn || (autoSpeak && chatVisible)
+
+    internal val lastWasSong: Boolean
+        get() = messages.lastOrNull()?.let {
+            it.role == ChatRole.ASSISTANT && ("\n\n♫ 哼唱小曲" in it.content || "\n\n♫ 即兴哼唱" in it.content)
+        } == true
+
     val canSend: Boolean
         get() = input.isNotBlank() &&
-            isSelectedEngineAvailable &&
+            (isSelectedEngineAvailable || PhoneCommands.parse(input) != null || HumIntent.parse(input, lastWasSong) != null ||
+                SongRequest.parse(input) != null) &&
             !isGenerating &&
             !isLoadingHistory &&
             !isListening &&

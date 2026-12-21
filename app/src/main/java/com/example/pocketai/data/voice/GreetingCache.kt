@@ -21,7 +21,7 @@ internal data class GreetingClip(val rate: Int, val pcm: ByteArray)
 private fun valid(rate: Int, size: Int) =
     rate in 8000..48000 && size % 2 == 0 && size in rate * 4..rate * 40
 
-/** Only the fixed greeting is captured. Incompatible system voices still play normally. */
+/** Bounded PCM collector for a fixed greeting or one short sung verse. */
 internal class GreetingRecording {
     private val bytes = ByteArrayOutputStream()
     private var rate = 0
@@ -37,6 +37,11 @@ internal class GreetingRecording {
         if (bytes.size() + chunk.size > rate * 40) rate = 0
         if (rate != 0) bytes.write(chunk)
     }
+
+    @Synchronized
+    fun verse(): GreetingClip? =
+        if (rate > 0 && bytes.size() % 2 == 0 && bytes.size() in rate..rate * 40)
+            GreetingClip(rate, bytes.toByteArray()) else null
 
     @Synchronized
     fun complete(): GreetingClip? =

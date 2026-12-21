@@ -44,7 +44,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
 }
 
 @Composable
-internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewModel()) {
+internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewModel(), compact: Boolean = false) {
     val chat by viewModel.uiState.collectAsStateWithLifecycle()
     val voice by viewModel.voiceState.collectAsStateWithLifecycle()
     val audio by viewModel.voiceAudio.collectAsStateWithLifecycle()
@@ -170,6 +170,21 @@ internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewM
         )
     }
 
+    if (compact) {
+        com.example.pocketai.desktop.CompactVoice(
+            voice, chat.pendingReply?.content, audio.issue?.let { stringResource(it.description()) },
+            onSpeak = {
+                when (voice.stage) {
+                    VoiceStage.Ready, VoiceStage.Muted -> begin()
+                    else -> viewModel.finishVoiceTurn()
+                }
+            },
+            onMute = { viewModel.endVoiceChat(muted = true) },
+            onExit = ::hangUp,
+        )
+        return
+    }
+
     VoiceChatScreen(
         engine = chat.selectedEngine,
         voice = voice,
@@ -177,7 +192,7 @@ internal fun VoiceChatRoute(onExit: () -> Unit, viewModel: ChatViewModel = viewM
             VoiceStage.Thinking, VoiceStage.Speaking -> chat.pendingReply?.content
             else -> null
         },
-        autoSpeak = chat.autoSpeak,
+        autoSpeak = true,
         audio = audio,
         speechLevel = { speechLevel.value },
         onOutput = viewModel::selectVoiceOutput,

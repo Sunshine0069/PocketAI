@@ -28,11 +28,28 @@ import org.junit.Test
 class ChatRepositoryImplTest {
     private val dao = FakeChatDao()
 
+    @Test fun cloudTimeoutCanUseInstalledEngineForOneTurn() = runBlocking {
+        val remote = object : AiEngine {
+            override val type = AiEngineType.REMOTE
+            override suspend fun generate(messages: List<ChatMessage>): String =
+                throw AiException(com.example.pocketai.model.AiError(AiErrorKind.TIMEOUT))
+        }
+        val local = object : AiEngine {
+            override val type = AiEngineType.LOCAL
+            override suspend fun generate(messages: List<ChatMessage>) = "本机回答"
+        }
+        val repo = ChatRepositoryImpl(dao, FakeSettingsRepository(),
+            AiEngineProvider(mapOf(remote.type to remote, local.type to local)), allowFallback = { true })
+        val answer = repo.streamReply(listOf(ChatMessage("q", ChatRole.USER, "你好")), remote.type).toList()
+        assertEquals("本机回答", answer.last())
+        assertTrue(answer.first().contains("本地模型"))
+    }
+
     @Test
-    fun toolsReceiveOnlyLastUserMessageAndRespectEngineChanges() = runBlocking {
+    fun toolsUseCurrentQuestionAndRespectEngineChanges() = runBlocking {
         val inputs = mutableListOf<String>()
         val chat = ChatRepositoryImpl(dao, FakeSettingsRepository(), AiEngineProvider(emptyMap()),
-            onlineReply = { inputs.add(it); "天气结果" })
+            onlineReply = { history, _ -> inputs.add(history.last().content); "天气结果" })
         val messages = listOf(
             ChatMessage("1", ChatRole.SYSTEM, "语音提示"),
             ChatMessage("2", ChatRole.USER, "历史记录"),

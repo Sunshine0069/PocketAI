@@ -2,6 +2,13 @@ package com.example.pocketai.data.model
 
 import android.content.Context
 import android.net.Uri
+import androidx.datastore.preferences.core.*
+import com.example.pocketai.data.local.settingsDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import android.provider.OpenableColumns
 import com.example.pocketai.data.engine.LocalEngineCache
 import com.example.pocketai.domain.repository.LocalModelRepository
@@ -20,11 +27,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
+internal data class RuntimeOptions(
+    val model: LocalModelSpec = LocalModelSpec.DEFAULT,
+    val gpu: Boolean = false,
+    val offlineVoice: Boolean = false,
+    val fallback: Boolean = false,
+)
+
 internal class LocalModelRepositoryImpl(
     context: Context,
     private val engineCache: LocalEngineCache<*>,
     downloadClient: OkHttpClient,
-    override val spec: LocalModelSpec = LocalModelSpec.DEFAULT,
+    spec: LocalModelSpec = LocalModelSpec.DEFAULT,
     modelsDir: File = File(context.applicationContext.filesDir, MODELS_DIR_NAME),
 ) : LocalModelRepository {
     private val applicationContext = context.applicationContext
@@ -32,10 +46,55 @@ internal class LocalModelRepositoryImpl(
     private val downloader = LocalModelDownloader(downloadClient, installer)
     private val mutex = Mutex()
     private val _state = MutableStateFlow<LocalModelState>(
-        installer.snapshot(spec)?.let { LocalModelState.Ready(it) }
-            ?: LocalModelState.NotInstalled,
+        LocalModelState.NotInstalled,
     )
     override val state: StateFlow<LocalModelState> = _state.asStateFlow()
+
+    private val optionsState = MutableStateFlow(RuntimeOptions(model = spec))
+    val options = optionsState.asStateFlow()
+    override val spec: LocalModelSpec get() = options.value.model
+    private val modelKey = stringPreferencesKey("runtime_model")
+    private val gpuKey = booleanPreferencesKey("runtime_gpu")
+    private val offlineKey = booleanPreferencesKey("runtime_offline_voice")
+    private val fallbackKey = booleanPreferencesKey("runtime_fallback")
+    private val store = applicationContext.settingsDataStore
+    private val readyState = MutableStateFlow(false)
+    val ready = readyState.asStateFlow()
+
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch(start = CoroutineStart.UNDISPATCHED) {
+            mutex.withLock {
+                try {
+                    val prefs = store.data.first()
+                    val model = LocalModelSpec.choices.firstOrNull { it.id == prefs[modelKey] } ?: spec
+                    optionsState.value = RuntimeOptions(model, prefs[gpuKey] == true,
+                        prefs[offlineKey] == true, prefs[fallbackKey] == true)
+                    _state.value = snapshotFor(model)
+                } catch (_: java.io.IOException) {
+                    optionsState.value = RuntimeOptions(spec, offlineVoice = true)
+                } finally {
+                    readyState.value = true
+                }
+            }
+        }
+    }
+
+    private fun snapshotFor(model: LocalModelSpec): LocalModelState =
+        installer.snapshot(model)?.let { LocalModelState.Ready(it) } ?: LocalModelState.NotInstalled
+
+    suspend fun updateOptions(new: RuntimeOptions) = mutex.withLock {
+        require(new.model in LocalModelSpec.choices)
+        engineCache.changeModel {
+            store.edit {
+                it[modelKey] = new.model.id
+                it[gpuKey] = new.gpu
+                it[offlineKey] = new.offlineVoice
+                it[fallbackKey] = new.fallback
+            }
+            _state.value = snapshotFor(new.model)
+            optionsState.value = new
+        }
+    }
 
     override suspend fun refresh(): LocalModelState = mutex.withLock {
         val verified = withContext(Dispatchers.IO) {

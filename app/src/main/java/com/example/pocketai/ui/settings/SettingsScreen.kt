@@ -89,14 +89,23 @@ fun SettingsRoute(
         }
     }
 
+    val options by viewModel.runtimeOptions.collectAsStateWithLifecycle()
+    val ready by viewModel.runtimeReady.collectAsStateWithLifecycle()
+    val updating by viewModel.updatingRuntime.collectAsStateWithLifecycle()
     SettingsScreen(
         state = uiState,
+        modelSpec = options.model,
+        runtimeOptions = {
+            RuntimeControls(options, ready && !updating && !uiState.isLocalModelBusy, viewModel::configureRuntime)
+        },
         onNavigateBack = onNavigateBack,
         onBaseUrlChange = viewModel::onBaseUrlChange,
         onModelNameChange = viewModel::onModelNameChange,
         onEngineChange = viewModel::onEngineChange,
         onAutoSpeakChange = viewModel::onAutoSpeakChange,
         voiceOptions = { VoiceOptionsRoute() },
+        desktopOptions = { DesktopOptions() },
+        songs = { SongBookOptions() },
         wakeOptions = { WakeWordOptionsRoute() },
         onlineOptions = { OnlineOptionsRoute() },
         memoryOptions = { MemoryOptionsRoute() },
@@ -130,8 +139,12 @@ fun SettingsScreen(
     onDeleteLocalModel: () -> Unit = {},
     modifier: Modifier = Modifier,
     voiceOptions: @Composable () -> Unit = {},
+    desktopOptions: @Composable () -> Unit = {},
+    songs: @Composable () -> Unit = {},
     wakeOptions: @Composable () -> Unit = { WakeWordOptions() },
     onlineOptions: @Composable () -> Unit = {},
+    modelSpec: LocalModelSpec = LocalModelSpec.DEFAULT,
+    runtimeOptions: @Composable () -> Unit = {},
     memoryOptions: @Composable () -> Unit = {
         MemoryOptions(MemoryState(memory = PersonalMemory())) {}
     },
@@ -229,6 +242,10 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsSection(Glyph.Phone, stringResource(R.string.desktop_title)) {
+                    desktopOptions()
+                }
+
                 SettingsSection(Glyph.Cloud, stringResource(R.string.online_title)) {
                     onlineOptions()
                 }
@@ -260,12 +277,16 @@ fun SettingsScreen(
                     voiceOptions()
                 }
 
+                SettingsSection(Glyph.Sound, stringResource(R.string.songs_title)) { songs() }
+
                 SettingsSection(Glyph.Mic, stringResource(R.string.wake_title)) {
                     wakeOptions()
                 }
 
                 LocalModelSection(
                     state = state,
+                    spec = modelSpec,
+                    runtimeOptions = runtimeOptions,
                     onPickModelFile = onPickLocalModelFile,
                     onDownloadModel = onDownloadLocalModel,
                     onCancelOperation = onCancelLocalModelOperation,
@@ -424,13 +445,15 @@ private fun SettingsSection(
 @Composable
 private fun LocalModelSection(
     state: SettingsUiState,
+    spec: LocalModelSpec,
+    runtimeOptions: @Composable () -> Unit,
     onPickModelFile: () -> Unit,
     onDownloadModel: () -> Unit,
     onCancelOperation: () -> Unit,
     onDeleteModel: () -> Unit,
 ) {
-    val spec = LocalModelSpec.DEFAULT
     SettingsSection(Glyph.Phone, stringResource(R.string.settings_local_model_section)) {
+        runtimeOptions()
         Text(
             text = spec.displayName,
             style = MaterialTheme.typography.titleSmall,

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The diamond clasp and the two sides of the high collar. -->
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M54,34L78,54L54,74L30,54Z M54,43L67,54L54,65L41,54Z M54,49L60,54L54,59L48,54Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M36,41H28V67H36 M72,41H80V67H72 M36,32Q54,18 72,32 M36,76Q54,90 72,76" />
+</vector>

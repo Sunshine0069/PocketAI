@@ -23,6 +23,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val engineAvailability = container.engineAvailability
     private val localModelRepository = container.localModelRepository
     private var localModelJob: Job? = null
+    internal val runtimeOptions = container.runtime.options
+    internal val runtimeReady = container.runtime.ready
+    internal val updatingRuntime = MutableStateFlow(false)
+
+    internal fun configureRuntime(options: com.example.pocketai.data.model.RuntimeOptions) {
+        if (uiState.value.isLocalModelBusy || !updatingRuntime.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                container.runtime.updateOptions(options)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(notice = SettingsNotice.OPERATION_FAILED) }
+            } finally {
+                updatingRuntime.value = false
+            }
+        }
+    }
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
@@ -109,7 +127,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onAutoSpeakChange(enabled: Boolean) {
-        _uiState.update { it.copy(autoSpeak = enabled, notice = null) }
+        val before = _uiState.value
+        if (before.isSaving || before.isLoading || before.autoSpeak == enabled) return
+        _uiState.update { it.copy(autoSpeak = enabled, isSaving = true, notice = null) }
+        viewModelScope.launch {
+            try {
+                settingsRepository.saveChatSpeech(enabled)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(autoSpeak = before.autoSpeak, notice = SettingsNotice.OPERATION_FAILED) }
+            } finally {
+                _uiState.update { it.copy(isSaving = false) }
+            }
+        }
     }
 
     fun onApiKeyChange(value: String) {

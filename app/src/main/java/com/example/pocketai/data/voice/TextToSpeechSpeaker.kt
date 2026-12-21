@@ -26,6 +26,8 @@ class TextToSpeechSpeaker(context: Context) {
     private var pendingText: String? = null
     private var initGeneration: Int = 0
 
+    private var requireLocal = false
+    private var synthesisFile: java.io.File? = null
     private var softVoice = false
     private var conversationAudio = false
     private var defaultChinese: Voice? = null
@@ -39,16 +41,20 @@ class TextToSpeechSpeaker(context: Context) {
     internal suspend fun speakAndWait(
         text: String,
         soft: Boolean = false,
+        localOnly: Boolean = false,
         conversation: Boolean = false,
         onRangeStart: ((Int) -> Unit)? = null,
         recording: GreetingRecording? = null,
+        renderTo: java.io.File? = null,
         onStart: () -> Unit = {},
     ): VoiceOutputError? {
         stop()
         if (isDestroyed || text.isBlank()) return VoiceOutputError.SYNTHESIS_FAILED
         softVoice = soft
+        requireLocal = localOnly
         conversationAudio = conversation
         greeting = recording
+        synthesisFile = renderTo
         onRange = onRangeStart
         onPlaybackStart = onStart
         val result = CompletableDeferred<VoiceOutputError?>()
@@ -65,6 +71,7 @@ class TextToSpeechSpeaker(context: Context) {
     }
 
     private fun finish(error: VoiceOutputError?) {
+        synthesisFile = null
         activeUtterance = null
         greeting = null
         onPlaybackStart = null
@@ -89,6 +96,7 @@ class TextToSpeechSpeaker(context: Context) {
     }
 
     fun stop() {
+        synthesisFile = null
         activeUtterance = null
         greeting = null
         onPlaybackStart = null
@@ -221,13 +229,22 @@ class TextToSpeechSpeaker(context: Context) {
         val utteranceId = UUID.randomUUID().toString()
         activeUtterance = utteranceId
         val result = try {
-            val selected = if (softVoice) femaleChinese ?: defaultChinese else defaultChinese
+            val preferred = if (softVoice) femaleChinese ?: defaultChinese else defaultChinese
+            val selected = if (!requireLocal) preferred else {
+                (listOfNotNull(preferred) + tts.voices.orEmpty()).firstOrNull {
+                    it.locale.language == "zh" && !it.isNetworkConnectionRequired &&
+                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+                } ?: return finish(VoiceOutputError.LANGUAGE_UNAVAILABLE)
+            }
             if (selected != null) {
                 try {
                     if (selected != tts.voice) tts.setVoice(selected)
                 } catch (_: RuntimeException) {
                     // A voice pack can be removed while a session is active.
                 }
+            }
+            if (requireLocal && (tts.voice != selected || tts.voice?.isNetworkConnectionRequired != false)) {
+                return finish(VoiceOutputError.LANGUAGE_UNAVAILABLE)
             }
             val attributes = tts.setAudioAttributes(speechAttributes(conversationAudio))
             if (conversationAudio && attributes != TextToSpeech.SUCCESS) {
@@ -236,7 +253,9 @@ class TextToSpeechSpeaker(context: Context) {
             }
             tts.setSpeechRate(if (softVoice) 0.95f else 1f)
             tts.setPitch(if (softVoice) 1.05f else 1f)
-            tts.speak(
+            val file = synthesisFile
+            if (file != null) tts.synthesizeToFile(utterance, android.os.Bundle(), file, utteranceId)
+            else tts.speak(
                 utterance,
                 TextToSpeech.QUEUE_FLUSH,
                 null,

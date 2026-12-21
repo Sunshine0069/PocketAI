@@ -6,6 +6,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShanNiuMotionTest {
+    @Test
+    fun singingClosesEyesAndRoundsLipsWithoutLosingAudioSync() {
+        val ordinary = pose(time = 1000f, level = .8f)
+        val singing = shanNiuPose(VoiceStage.Speaking, 1000f, .8f, 1f, 0f, 0f, singing = 1f)
+        assertEquals(0f, singing.lids, .001f)
+        assertEquals(ordinary.jaw, singing.jaw, .001f)
+        assertTrue(singing.roundness > ordinary.roundness)
+        assertTrue(singing.roll != ordinary.roll)
+        val released = shanNiuPose(VoiceStage.Listening, 1000f, .8f, 0f, 0f, 0f, singing = 1f)
+        assertEquals(1f, released.lids, .001f)
+        assertEquals(0f, released.jaw, .001f)
+    }
+
+    @Test
+    fun touchRespondsWithoutUnmutingOrOpeningTheJaw() {
+        val tap = shanNiuPose(VoiceStage.Listening, 0f, 1f, 0f, 0f, 0f, tap = 1f)
+        assertTrue(tap.lift > 0f && tap.smile > 0f && tap.lids < .2f)
+        assertEquals(0f, tap.jaw, 0f)
+        assertEquals(pose(VoiceStage.Muted),
+            shanNiuPose(VoiceStage.Muted, 200f, 1f, 1f, 1f, 1f, 1f, 1f, 1f))
+    }
+
+    @Test
+    fun enhancedMotionStaysInsidePortraitBounds() {
+        for (stage in VoiceStage.entries) for (t in 0..FACE_CYCLE_MS step 32) {
+            val frame = shanNiuPose(stage, t.toFloat(), .95f, 1f, 0f, 1f, 1f, 1f, .4f)
+            assertTrue(frame.lift in -14f..14f && frame.lids in 0f..1f)
+            assertTrue(frame.roundness in 0f..1f && frame.blush in 0f..1f)
+        }
+    }
+
     private fun pose(
         stage: VoiceStage = VoiceStage.Speaking,
         time: Float = 0f,

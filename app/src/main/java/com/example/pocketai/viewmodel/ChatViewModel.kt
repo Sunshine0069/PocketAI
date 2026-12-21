@@ -15,6 +15,14 @@ import com.example.pocketai.data.voice.VoiceInputEvent
 import com.example.pocketai.data.voice.VoiceRecognizer
 import com.example.pocketai.domain.chat.ReplyPlan
 import com.example.pocketai.domain.chat.VoiceConversation
+import com.example.pocketai.domain.chat.HumIntent
+import com.example.pocketai.domain.chat.SongRequest
+import com.example.pocketai.domain.chat.HumComposer
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import com.example.pocketai.data.repository.Library
+import com.example.pocketai.domain.tools.PhoneCommands
 import com.example.pocketai.model.AiEngineType
 import com.example.pocketai.model.AiError
 import com.example.pocketai.model.AiErrorKind
@@ -45,6 +53,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val engineAvailability = container.engineAvailability
     private val voiceRecognizer: VoiceRecognizer = container.createVoiceRecognizer()
     private val speechSpeaker = container.createReplySpeaker()
+    private val composer = HumComposer()
+    private val songLibrary = container.songBook.library.stateIn(viewModelScope, SharingStarted.Eagerly, Library())
     private var activeSpeech: StreamingSpeech? = null
     private var generationJob: Job? = null
     private var activeReply: StreamingReply? = null
@@ -59,6 +69,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val audio = VoiceAudioController(application) { endVoiceChat(muted = true) }
     internal val voiceAudio = audio.state
     private val interruptions = InterruptionMonitor(application)
+    private var lookupCue = ""
     private var voiceJob: Job? = null
     private var turnRecognizer: VoiceRecognizer? = null
     private val voiceSession = VoiceSession(
@@ -75,9 +86,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         },
         reply = ::sendVoiceQuestion,
+        handsFree = { voiceAudio.value.interruptEnabled },
         playbackDelay = {
             when {
-                !_uiState.value.autoSpeak -> 100L
                 voiceAudio.value.current?.headset == true -> 150L
                 else -> 450L
             }
@@ -120,6 +131,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         val changed = cloudBaseUrl != settings.baseUrl ||
                             settings.selectedEngine != _uiState.value.selectedEngine
                         if (changed && voiceJob?.isActive == true) endVoiceChat()
+                        if (_uiState.value.autoSpeak && !settings.autoSpeak && voiceJob == null) stopSpeaking()
                         cloudBaseUrl = settings.baseUrl
                         _uiState.update {
                             it.copy(
@@ -193,6 +205,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             addition.isEmpty() -> baseInput
             prefix.isEmpty() -> addition
             else -> "$prefix $addition"
+        }
+    }
+
+    internal var lastSavedConversationId: String? = null
+        private set
+
+    internal fun refreshFloatingConversation(id: String) {
+        val state = _uiState.value
+        if (state.isGenerating || state.isLoadingHistory || state.deletingConversationId != null ||
+            (state.currentConversationId != id && (state.currentConversationId != null || state.input.isNotBlank()))
+        ) return
+        _uiState.update { it.copy(isLoadingHistory = true) }
+        historyLoadJob = viewModelScope.launch {
+            try {
+                val saved = chatRepository.getConversation(id)
+                _uiState.update {
+                    if (saved == null || it.messages == saved.messages) it.copy(isLoadingHistory = false)
+                    else it.copy(isLoadingHistory = false, currentConversationId = id,
+                        messages = saved.messages, cloudSessionId = null)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isLoadingHistory = false, error = AiError(AiErrorKind.UNKNOWN)) }
+            }
         }
     }
 
@@ -456,13 +493,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun observeInterruptions() {
         viewModelScope.launch {
             combine(voiceState, voiceAudio) { voice, devices ->
-                devices.monitorOutput(!voice.greeting && (voice.stage == VoiceStage.Speaking || voice.capturing))
+                devices.monitorOutput(voice.canInterrupt())
                     ?.let { it to devices.keepOpening }
             }.distinctUntilChanged().collectLatest { route ->
                 if (route != null) monitorTurn(route.first, route.second)
             }
         }
     }
+
+    private fun VoiceState.canInterrupt(): Boolean =
+        !awaitingConsent && (stage == VoiceStage.Speaking || stage == VoiceStage.Thinking || capturing) &&
+            ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
 
     private suspend fun monitorTurn(output: VoiceOutput, keep: Boolean) {
         val buffer = if (keep) OpeningBuffer() else null
@@ -471,16 +513,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val failure = interruptions.waitForSpeech(output, buffer) {
                 val state = voiceState.value
-                if (voiceAudio.value.monitorOutput(state.stage == VoiceStage.Speaking) != output ||
+                if (voiceAudio.value.monitorOutput(state.canInterrupt()) != output ||
                     !voiceAudio.value.keepOpening || voiceJob == null
                 ) return@waitForSpeech false
-                spoken = _uiState.value.pendingReply?.content ?: state.answer
+                spoken = when {
+                    state.greeting -> getApplication<Application>().getString(R.string.voice_chat_greeting)
+                    else -> lookupCue + (_uiState.value.pendingReply?.content ?: state.answer)
+                }
                 pending = interruptReply()
                 voiceSession.captureOpening()
                 true
             }
             val state = voiceState.value
-            if (voiceAudio.value.monitorOutput(state.stage == VoiceStage.Speaking || state.capturing) != output) return
+            if (voiceAudio.value.monitorOutput(state.canInterrupt()) != output) return
             when {
                 failure != null -> audio.detectionFailed(failure)
                 buffer == null -> finishVoiceTurn()
@@ -521,7 +566,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             chat.isListening || chat.showConversationList || chat.deletingConversationId != null
         ) return
         _uiState.update { it.copy(error = null, speechError = null, voiceError = null) }
-        if ((!greet && !chat.autoSpeak) || audio.begin()) launchVoiceLoop(greet = greet)
+        if (audio.begin()) launchVoiceLoop(greet = greet)
     }
 
     private fun launchVoiceLoop(
@@ -546,7 +591,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 speechSpeaker.greet(text, voiceSession::playbackStarted)
                             } finally {
                                 audio.releaseFocus(focus)
-                                if (!_uiState.value.autoSpeak && voiceJob === coroutineContext[Job]) audio.end()
                             }
                         },
                     )
@@ -600,21 +644,44 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         audio.end()
     }
 
+    private val pendingPhone = PhoneRequests()
+    internal val phoneCommand = pendingPhone.state
+
+    private fun offerPhoneCommand(text: String, voice: Boolean = false): Boolean {
+        val action = PhoneCommands.parse(text) ?: return false
+        stopSpeaking()
+        pendingPhone.offer(PhoneRequest(action, voice))
+        return true
+    }
+
+    internal fun dismissPhoneCommand() {
+        pendingPhone.clear()
+    }
+
+    internal fun takePhoneCommand(request: PhoneRequest): Boolean {
+        if (!pendingPhone.take(request)) return false
+        if (request.voice) return true
+        _uiState.update { state ->
+            if (PhoneCommands.parse(state.input) == request.action) state.copy(input = "") else state
+        }
+        return true
+    }
+
     private suspend fun sendVoiceQuestion(question: String): String? {
+        if (offerPhoneCommand(question, voice = true)) return null
         val before = _uiState.value
-        val confirmed = before.needsCloudConsent
+        val singing = HumIntent.parse(question, before.lastWasSong) != null || SongRequest.parse(question, songLibrary.value.tracks) != null
+        val confirmed = !singing && before.needsCloudConsent
         if (confirmed && !voiceSession.requestCloudConsent()) return null
         // The voice question never replaces a typed draft, including while consent is pending.
         val current = _uiState.value
         if (current.currentConversationId != before.currentConversationId ||
             current.selectedEngine != before.selectedEngine || current.isGenerating ||
             current.isLoadingHistory || current.isListening || current.showConversationList ||
-            current.deletingConversationId != null || (current.needsCloudConsent && !confirmed)
+            current.deletingConversationId != null || (current.needsCloudConsent && !confirmed && !singing)
         ) return null
-        if (current.autoSpeak) {
-            voiceAudio.first { !it.switching }
-            if (audio.acquireFocus() == null) return null
-        }
+        voiceAudio.first { !it.switching }
+        if (audio.acquireFocus() == null) return null
         requestReply(repeatLast = false, confirmed = confirmed, voiceText = question)
         generationJob?.join()
         val result = _uiState.value
@@ -757,13 +824,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             return
         }
-        if (!currentState.isSelectedEngineAvailable) {
+        if (!repeatLast && voiceText == null && offerPhoneCommand(question)) return
+        val requestedText = if (repeatLast) {
+            ReplyPlan.repeatLast(currentState.messages)?.question?.content ?: return
+        } else question
+        val library = songLibrary.value
+        val named = SongRequest.parse(requestedText, library.tracks)
+        val style = if (named == null) HumIntent.parse(requestedText, currentState.lastWasSong) else null
+        val accompaniment = when {
+            "清唱" in requestedText -> false
+            "带伴奏" in requestedText || "加伴奏" in requestedText -> true
+            else -> library.accompaniment
+        }
+        val music = style != null || named != null
+        if (!music && !currentState.isSelectedEngineAvailable) {
             _uiState.update {
                 it.copy(error = AiError(AiErrorKind.ENGINE_UNAVAILABLE))
             }
             return
         }
-        if (currentState.needsCloudConsent && !confirmed) {
+        if (!music && currentState.needsCloudConsent && !confirmed) {
             val action = if (repeatLast) CloudAction.REPEAT else CloudAction.SEND
             _uiState.update { it.copy(pendingCloudAction = action) }
             return
@@ -781,10 +861,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val userMessage = plan.question
+        val song = style?.let {
+            composer.next(
+                it,
+                improvise = requestedText.contains("即兴") || requestedText.contains("随机"),
+                encore = currentState.lastWasSong && requestedText.trim().trimEnd('。', '！', '？') in
+                    listOf("再来一首", "再来一个", "换一首", "再来一段", "再唱一首"),
+            )
+        }
         _uiState.update { state ->
             state.copy(
                 currentConversationId = conversationId,
-                cloudSessionId = conversationId.takeIf { currentState.selectedEngine == AiEngineType.REMOTE },
+                cloudSessionId = if (music) state.cloudSessionId else
+                    conversationId.takeIf { currentState.selectedEngine == AiEngineType.REMOTE },
                 messages = if (repeatLast) state.messages else plan.prompt,
                 pendingReply = null,
                 input = if (repeatLast || voiceText != null) state.input else "",
@@ -800,14 +889,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val reply = StreamingReply()
         activeReply = reply
         val voiceTurn = voiceText != null
-        val speech = if (currentState.autoSpeak && (voiceTurn || isChatScreenVisible)) {
+        val introduce = currentState.shouldSpeak(voiceTurn, isChatScreenVisible)
+        val speech = if (introduce || ((song != null || named?.verse != null) && isChatScreenVisible)) {
             StreamingSpeech(
                 scope = viewModelScope,
                 quickStart = voiceTurn,
                 play = { phrases ->
-                    speechSpeaker.playStream(phrases, conversation = voiceTurn) {
-                        if (voiceTurn) voiceSession.playbackStarted()
-                    }
+                    val started = { if (voiceTurn) voiceSession.playbackStarted() }
+                    val verse = named?.verse
+                    if (verse != null) {
+                        phrases.collect { }
+                        speechSpeaker.sing(verse, accompaniment, getApplication<Application>().cacheDir, voiceTurn, started)
+                    } else if (song != null) {
+                        // Wait for a committed reply. Do not read the caption as regular TTS.
+                        phrases.collect { }
+                        speechSpeaker.hum(song, getApplication<Application>().assets, voiceTurn, introduce, started)
+                    } else speechSpeaker.playStream(phrases, conversation = voiceTurn, onStart = started)
                 },
                 onFailure = { failure ->
                     if (!voiceTurn) _uiState.update { it.copy(speechError = failure) }
@@ -832,16 +929,37 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val thisJob = coroutineContext[Job]
             var saved = false
+            var cueJob: Job? = null
+            lookupCue = ""
             try {
                 if (plan.previous == null) {
                     // Upsert the same question ID, including after a failed first write.
                     chatRepository.saveMessage(conversationId, userMessage)
+                    lastSavedConversationId = conversationId
                 }
                 val replyId = UUID.randomUUID().toString()
-                val deltas = chatRepository.streamReply(requestMessages, currentState.selectedEngine)
+                val caption = named?.let { request ->
+                    request.verse?.let { request.caption + "\n\n" + it.lyrics } ?: request.caption
+                } ?: song?.caption
+                val deltas = if (caption != null) flowOf(caption)
+                    else chatRepository.streamReply(requestMessages, currentState.selectedEngine)
+                if (!music && voiceTurn && speech != null) {
+                    cueJob = launch {
+                        container.onlineRepository.lookingUp.first { it }
+                        kotlinx.coroutines.delay(850L)
+                        if (generationJob === thisJob && container.onlineRepository.lookingUp.value && !reply.stopped) {
+                            lookupCue = getApplication<Application>().getString(R.string.voice_lookup_cue)
+                            speech.publish(lookupCue)
+                        }
+                    }
+                }
                 val content = reply.collect(deltas) { text ->
+                    cueJob?.cancel()
                     if (generationJob === thisJob && _uiState.value.currentConversationId == conversationId) {
-                        if (!reply.stopped) speech?.publish(text)
+                        if (!reply.stopped) {
+                            val spoken = if (voiceTurn) text.substringBefore("\n\n**信息来源**") else text
+                            speech?.publish(lookupCue + spoken)
+                        }
                         val draft = ChatMessage(replyId, ChatRole.ASSISTANT, text)
                         _uiState.update { it.copy(pendingReply = draft) }
                     }
@@ -901,6 +1019,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 // Only normal completion flushes the unfinished final sentence.
+                cueJob?.cancel()
                 if (saved) speech?.finish() else speech?.cancel()
                 if (activeReply === reply) activeReply = null
                 if (generationJob === thisJob) {

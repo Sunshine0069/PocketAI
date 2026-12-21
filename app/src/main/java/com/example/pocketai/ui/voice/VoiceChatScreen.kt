@@ -91,7 +91,11 @@ internal fun VoiceChatScreen(
             else -> R.string.voice_chat_listening
         }
         VoiceStage.Thinking -> if (voice.answer.isEmpty()) R.string.voice_chat_thinking else R.string.voice_chat_preparing
-        VoiceStage.Speaking -> R.string.voice_chat_speaking
+        VoiceStage.Speaking -> when {
+            voice.answer.startsWith("♫ 《") -> R.string.voice_chat_singing
+            "\n\n♫ " in voice.answer -> R.string.voice_chat_humming
+            else -> R.string.voice_chat_speaking
+        }
         VoiceStage.Resuming -> R.string.voice_chat_resuming
         VoiceStage.Muted -> R.string.voice_chat_muted
     }

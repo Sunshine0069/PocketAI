@@ -3,12 +3,16 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <queries>
         <intent>
@@ -35,6 +39,22 @@
             android:foregroundServiceType="microphone"
             android:stopWithTask="true" />
 
+        <service android:name=".desktop.FloatingAssistantService"
+            android:exported="false" android:stopWithTask="true"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled draggable voice chat shortcut visible over other apps, until dismissed." />
+        </service>
+        <receiver android:name=".desktop.VoiceWidget" android:exported="false"
+            android:label="@string/desktop_shortcut">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/voice_widget" />
+        </receiver>
+
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -45,6 +65,23 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/desktop_shortcuts" />
+        </activity>
+        <activity android:name=".desktop.FloatingChatActivity"
+            android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.floating"
+            android:theme="@style/Theme.Pocketai.Floating"
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias android:name=".desktop.VoiceEntry" android:exported="false"
+            android:targetActivity=".MainActivity" />
+        <activity android:name=".desktop.AssistEntryActivity" android:exported="true"
+            android:taskAffinity="${applicationId}.assistant"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
     </application>

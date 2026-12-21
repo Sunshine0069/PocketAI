@@ -32,6 +32,36 @@ class OnlineClientTest {
 
     @get:Rule val directory = TemporaryFolder()
 
+    @Test fun repeatedRateUsesCacheAndDisablingClearsIt() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            val preferences = PreferenceDataStoreFactory.create(scope = scope) {
+                directory.root.resolve("cache.preferences_pb")
+            }
+            val data = """{"date":"2026-12-18","base":"USD","quote":"CNY","rate":6.7001}"""
+            val repository = OnlineRepository(preferences, SecureApiKeyStore(preferences), client(data, data))
+            repository.setEnabled(true)
+            repeat(2) { repository.reply("美元兑人民币") }
+            assertEquals(1, calls.size)
+            repository.setEnabled(false)
+            repository.setEnabled(true)
+            repository.reply("美元兑人民币")
+            assertEquals(2, calls.size)
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test fun timeoutRetriesOnlyReadOnlyGet() = runBlocking {
+        val service = OnlineClient(OkHttpClient.Builder().addInterceptor {
+            calls.add(it.request())
+            throw java.net.SocketTimeoutException()
+        }.build())
+        runCatching { service.lookup(OnlineRouter.parse("美元兑人民币")!!) { null } }
+        runCatching { service.lookup(OnlineQuery.Search("news", false)) { "test-only" } }
+        assertEquals(listOf("GET", "GET", "POST"), calls.map { it.method })
+    }
+
     @Test fun optInRequiredBeforeEveryLookup() = runBlocking {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         try {

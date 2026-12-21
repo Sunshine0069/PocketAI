@@ -15,6 +15,8 @@ internal data class ShanNiuPose(
     val smile: Float,
     val blush: Float,
     val brow: Float,
+    val browOffset: Float = 0f,
+    val roundness: Float = 0f,
 )
 
 /** Independent of refresh rate, with a slightly slower release between syllables. */
@@ -32,6 +34,9 @@ internal fun shanNiuPose(
     happy: Float,
     caring: Float,
     shy: Float,
+    singing: Float = 0f,
+    curiosity: Float = 0f,
+    tap: Float = 0f,
 ): ShanNiuPose {
     if (stage == VoiceStage.Muted) return ShanNiuPose(0f, 0f, 0f, 0f, 0f, 0f, 0f)
     val cycle = timeMs * (2 * PI / FACE_CYCLE_MS).toFloat()
@@ -42,13 +47,26 @@ internal fun shanNiuPose(
         // Suppress the noise floor and keep quieter syllables visible.
         sqrt(((level - 0.045f) / 0.955f).coerceIn(0f, 1f))
     } else 0f
+    // All oscillations complete an integral number of periods on the shared clock.
+    val song = if (stage == VoiceStage.Speaking) singing.coerceIn(0f, 1f) else 0f
+    val sway = sin(5f * cycle)
+    val hold = ((sin(3f * cycle) - .32f) * 2.3f).coerceIn(0f, 1f)
+    val closed = hold * hold * (3f - 2f * hold) * song
+    val pondering = if (thinking) .5f + .5f * sin(4f * cycle) else 0f
+    val raised = maxOf(curiosity, pondering * .65f)
+    val tapResponse = tap.coerceIn(0f, 1f)
+    val eyelids = eyeOpenness(timeMs) * (1f - closed) * (1f - .86f * tapResponse)
     return ShanNiuPose(
-        lift = -6f * breath + 4f * nod + 5f * shy,
-        roll = 0.55f * sin(2f * cycle) + 0.6f * nod,
-        lids = eyeOpenness(timeMs) * (1f - 0.22f * shy - 0.12f * happy),
+        lift = (-6f * breath + 4f * nod + 5f * shy - 3f * pondering +
+            3.2f * song * sin(10f * cycle) + 8f * tapResponse).coerceIn(-14f, 14f),
+        roll = .55f * sin(2f * cycle) + 1.1f * nod + 2.8f * song * sway - raised,
+        lids = eyelids * (1f - 0.22f * shy - 0.12f * happy),
         jaw = jaw,
-        smile = if (thinking) -0.45f else happy - caring + 0.32f * shy,
-        blush = 0.60f * shy + 0.23f * happy,
-        brow = if (thinking) 0.65f else caring,
+        smile = ((if (thinking) -.35f else happy - caring + .32f * shy) +
+            .6f * tapResponse - .22f * curiosity).coerceIn(-1f, 1f),
+        blush = (.60f * shy + .23f * happy + .24f * tapResponse).coerceAtMost(1f),
+        brow = if (thinking) .44f else maxOf(caring, .45f * curiosity),
+        browOffset = .43f * raised,
+        roundness = jaw * (.22f + song * (.42f + .20f * sin(13f * cycle))),
     )
 }

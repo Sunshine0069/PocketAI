@@ -30,7 +30,6 @@ import com.example.pocketai.domain.chat.PromptBuilder
 import com.example.pocketai.domain.engine.AiEngineAvailability
 import com.example.pocketai.domain.repository.ChatRepository
 import com.example.pocketai.domain.repository.LocalModelRepository
-import com.example.pocketai.domain.repository.SettingsRepository
 import com.example.pocketai.model.AiEngineType
 import com.example.pocketai.model.LocalModelSpec
 import java.io.File
@@ -67,20 +66,24 @@ class AppContainer(context: Context) {
         ).build()
     }
 
-    val settingsRepository: SettingsRepository by lazy {
+    val settingsRepository: SettingsRepositoryImpl by lazy {
         SettingsRepositoryImpl(
             dataStore = applicationContext.settingsDataStore,
             secureApiKeyStore = SecureApiKeyStore(applicationContext.secureApiKeyDataStore),
         )
     }
 
-    private val localEngineCache = LocalAiEngine.createCache(File(applicationContext.cacheDir, "litert-lm"))
+    private val localEngineCache = LocalAiEngine.createCache(File(applicationContext.cacheDir, "litert-lm")) {
+        runtime.options.value.gpu
+    }
 
     fun releaseLocalEngine() {
         localEngineCache.releaseWhenIdle()
     }
 
-    val localModelRepository: LocalModelRepository by lazy {
+    val localModelRepository: LocalModelRepository get() = runtime
+
+    internal val runtime: LocalModelRepositoryImpl by lazy {
         LocalModelRepositoryImpl(
             context = applicationContext,
             downloadClient = modelDownloadClient,
@@ -133,16 +136,25 @@ class AppContainer(context: Context) {
             promptBuilder = PromptBuilder(),
             memories = memoryRepository,
             onlineReply = onlineRepository::reply,
+            allowFallback = { runtime.options.value.fallback && runtime.installedModel() != null },
         )
     }
 
+    private fun offlineVoice() = !runtime.ready.value || runtime.options.value.offlineVoice
+
     fun createVoiceRecognizer(): VoiceRecognizer {
-        return VoiceRecognizer(applicationContext)
+        return VoiceRecognizer(applicationContext, offline = ::offlineVoice)
     }
 
     internal val wakeWordPreferences by lazy { WakeWordPreferences(applicationContext.settingsDataStore) }
     internal val wakeWordEngine by lazy { WakeWordEngine(applicationContext) }
     internal val backgroundWake by lazy { BackgroundWakeController(applicationContext) }
+
+    internal val songBook by lazy {
+        com.example.pocketai.data.repository.SongBook(PreferenceDataStoreFactory.create {
+            File(applicationContext.noBackupFilesDir, "songs.preferences_pb")
+        })
+    }
 
     internal val voiceProfiles by lazy {
         VoiceProfileRepository(
@@ -156,6 +168,7 @@ class AppContainer(context: Context) {
         TextToSpeechSpeaker(applicationContext),
         QwenSpeechClient(okHttpClient),
         GreetingCache(applicationContext.cacheDir),
+        offline = ::offlineVoice,
     )
 
     private companion object {

@@ -2,4 +2,11 @@
 <resources>
 
     <style name="Theme.Pocketai" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Pocketai.Floating" parent="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+    </style>
 </resources>

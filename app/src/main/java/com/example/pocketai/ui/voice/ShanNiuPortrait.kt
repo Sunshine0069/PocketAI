@@ -51,16 +51,16 @@ internal class ShanNiuPortrait {
                             image, srcSize = IntSize(image.width, image.width),
                             dstSize = viewport, filterQuality = FilterQuality.Medium,
                         )
-                        translate(465f, 489f) { eye(pose) }
+                        translate(465f, 489f) { eye(pose, 1f) }
                         translate(790f, 479f) {
-                            scale(-1f, 1f, Offset.Zero) { eye(pose) }
+                            scale(-1f, 1f, Offset.Zero) { eye(pose, -1f) }
                         }
                         if (pose.blush > 0f) {
                             translate(534f, 570f) { flush(pose.blush) }
                             translate(728f, 561f) { flush(pose.blush) }
                         }
                         translate(637f, 684f) {
-                            rotate(-2.5f, Offset.Zero) { lips(pose.jaw, pose.smile) }
+                            rotate(-2.5f, Offset.Zero) { lips(pose.jaw, pose.smile, pose.roundness) }
                         }
                     }
                 }
@@ -73,17 +73,18 @@ internal class ShanNiuPortrait {
     }
 
     // Origin is the outer canthus. The upper lid sweeps down over the original iris.
-    private fun DrawScope.eye(pose: ShanNiuPose) {
-        if (pose.brow > 0f) {
-            val lift = 20f * pose.brow
+    private fun DrawScope.eye(pose: ShanNiuPose, side: Float) {
+        val brow = (pose.brow + side * pose.browOffset).coerceIn(0f, 1f)
+        if (brow > 0f) {
+            val lift = 20f * brow
             translate(80f, -48f) {
-                scale(0.52f, 0.23f, Offset.Zero) { drawCircle(skin, 100f, Offset.Zero, alpha = pose.brow) }
+                scale(0.52f, 0.23f, Offset.Zero) { drawCircle(skin, 100f, Offset.Zero, alpha = brow) }
             }
             path.reset()
             path.moveTo(12f, -56f)
             path.cubicTo(49f, -52f, 82f, -33f - lift, 109f, -37f - lift)
             path.cubicTo(86f, -52f - lift, 45f, -62f, 12f, -56f)
-            drawPath(path, Color(0xFF704943), alpha = pose.brow)
+            drawPath(path, Color(0xFF704943), alpha = brow)
         }
         val close = 1f - pose.lids
         if (close <= 0.001f) return
@@ -113,14 +114,14 @@ internal class ShanNiuPortrait {
         }
     }
 
-    private fun DrawScope.lips(jaw: Float, smile: Float) {
+    private fun DrawScope.lips(jaw: Float, smile: Float, roundness: Float) {
         if (jaw == 0f && smile == 0f) return
         val blend = (jaw * 5f + abs(smile) * 3f).coerceAtMost(1f)
         scale(1f, 0.49f, Offset.Zero) { drawCircle(skin, 100f, Offset.Zero, alpha = blend) }
-        val width = 60f + 10f * smile - 11f * jaw
+        val width = 60f + 10f * smile - 11f * jaw - 16f * roundness
         val corner = -8f - 12f * smile + 9f * jaw
         val top = 5f - 15f * jaw
-        val bottom = 5f + 36f * jaw
+        val bottom = 5f + 36f * jaw + 6f * roundness
         path.reset()
         path.moveTo(-width, corner)
         path.cubicTo(-30f, top - 12f, -12f, top - 12f, 0f, top - 8f)

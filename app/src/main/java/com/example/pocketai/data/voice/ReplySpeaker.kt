@@ -1,6 +1,13 @@
 package com.example.pocketai.data.voice
 
 import android.os.SystemClock
+import android.content.res.AssetManager
+import com.example.pocketai.domain.chat.SungVerse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import java.io.File
+import com.example.pocketai.domain.chat.HumSong
 import com.example.pocketai.data.network.QwenSpeechClient
 import com.example.pocketai.data.network.SpeechFailure
 import com.example.pocketai.data.repository.VoiceProfileRepository
@@ -30,6 +37,7 @@ internal class ReplySpeaker(
     private val system: TextToSpeechSpeaker,
     private val cloud: QwenSpeechClient,
     private val greetings: GreetingCache,
+    private val offline: () -> Boolean = { false },
 ) {
     private var active: Job? = null
     private val mutableLevel = MutableStateFlow(0f)
@@ -77,7 +85,8 @@ internal class ReplySpeaker(
         val job = coroutineContext.job
         active = job
         try {
-            val profile = preview ?: profiles.selected()
+            val localOnly = offline()
+            val profile = if (localOnly) VoiceProfile.SOFT else preview ?: profiles.selected()
             val cached = greeting?.let { greetings.read(profile, it) }
             if (cached != null) {
                 PcmPlayer.play(flowOf(cached.pcm), conversation, onStart, cached.rate) { level ->
@@ -114,6 +123,7 @@ internal class ReplySpeaker(
                         system.speakAndWait(
                             phrase,
                             soft = profile == VoiceProfile.SOFT,
+                            localOnly = localOnly,
                             recording = recording,
                             conversation = conversation,
                             onRangeStart = { index ->
@@ -157,6 +167,109 @@ internal class ReplySpeaker(
             if (active === job) {
                 active = null
                 mutableLevel.value = 0f
+            }
+        }
+    }
+
+    suspend fun sing(
+        verse: SungVerse,
+        accompaniment: Boolean,
+        cacheDir: File,
+        conversation: Boolean,
+        onStart: () -> Unit,
+    ): VoiceOutputError? = coroutineScope {
+        stop()
+        val job = coroutineContext.job
+        active = job
+        try {
+            val localOnly = offline()
+            val profile = if (localOnly) VoiceProfile.SOFT else profiles.selected()
+            val key = SongCache.key(verse, "${profile.name}:$localOnly")
+            val cached = withContext(Dispatchers.IO) { SongCache.read(cacheDir, key) }
+            suspend fun render(): GreetingClip? {
+                val capture = GreetingRecording()
+                val clip = withTimeoutOrNull(30_000L) {
+                    if (profile.isCloud) {
+                        val key = profiles.readKey().orEmpty()
+                        if (key.isBlank()) throw SpeechFailure(VoiceOutputError.CLOUD_KEY)
+                        capture.begin(24_000)
+                        cloud.stream(verse.lyrics, profile, key).collect { capture.append(it) }
+                    } else {
+                        val file = withContext(Dispatchers.IO) { File.createTempFile("verse-", ".wav", cacheDir) }
+                        try {
+                            val error = system.speakAndWait(
+                                verse.lyrics, soft = profile == VoiceProfile.SOFT, localOnly = localOnly,
+                                recording = capture, renderTo = file,
+                            )
+                            if (error != null) throw SpeechFailure(error)
+                            return@withTimeoutOrNull capture.verse()
+                                ?: withContext(Dispatchers.IO) { readVerseWave(file) }
+                        } finally {
+                            withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+                        }
+                    }
+                    capture.verse()
+                } ?: return null
+                val vocal = withContext(Dispatchers.Default) { GreetingClip(clip.rate, singVerse(clip, verse)) }
+                withContext(Dispatchers.IO) { SongCache.save(cacheDir, key, vocal) }
+                return vocal
+            }
+            val vocal = cached ?: render() ?: return@coroutineScope VoiceOutputError.SYNTHESIS_FAILED
+            val pcm = if (accompaniment) withContext(Dispatchers.Default) {
+                addAccompaniment(vocal, verse)
+            } else vocal.pcm
+            PcmPlayer.play(flowOf(pcm), conversation, onStart, vocal.rate) { level ->
+                if (active === job) mutableLevel.value = level
+            }
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: SpeechFailure) {
+            failure.reason
+        } catch (_: Exception) {
+            VoiceOutputError.SYNTHESIS_FAILED
+        } finally {
+            if (active === job) {
+                active = null
+                mutableLevel.value = 0f
+            }
+        }
+    }
+
+    suspend fun hum(
+        song: HumSong,
+        assets: AssetManager,
+        conversation: Boolean,
+        introduce: Boolean,
+        onStart: () -> Unit,
+    ): VoiceOutputError? {
+        if (introduce) {
+            // A missing TTS voice or a failed cloud request must not block the local clip.
+            withTimeoutOrNull(6000L) {
+                playStream(flowOf(song.style.intro), conversation = conversation, onStart = onStart)
+            }
+        }
+        return coroutineScope {
+            val job = coroutineContext.job
+            job.ensureActive()
+            active = job
+            try {
+                val audio = humAudio(song) { name ->
+                    assets.open("humming/$name.pcm").use { it.readBytes() }
+                }
+                PcmPlayer.play(audio, conversation, onStart) { level ->
+                    if (active === job) mutableLevel.value = level
+                }
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                VoiceOutputError.SYNTHESIS_FAILED
+            } finally {
+                if (active === job) {
+                    active = null
+                    mutableLevel.value = 0f
+                }
             }
         }
     }

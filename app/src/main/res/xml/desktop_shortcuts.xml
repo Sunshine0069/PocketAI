@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="voice_chat" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/desktop_shortcut">
+        <intent android:action="android.intent.action.ASSIST"
+            android:targetPackage="com.example.pocketai"
+            android:targetClass="com.example.pocketai.desktop.AssistEntryActivity" />
+    </shortcut>
+</shortcuts>

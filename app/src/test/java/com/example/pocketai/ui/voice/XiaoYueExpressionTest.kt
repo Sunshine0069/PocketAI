@@ -7,6 +7,16 @@ import org.junit.Test
 
 class XiaoYueExpressionTest {
     @Test
+    fun clarificationRaisesOneBrowButDistressStillTakesPriority() {
+        assertEquals(XiaoYueExpression.Curious, expressionFor(VoiceStage.Thinking, "这是什么意思", ""))
+        assertEquals(XiaoYueExpression.Curious, expressionFor(VoiceStage.Speaking, "", "我没听清"))
+        assertEquals(XiaoYueExpression.Caring, expressionFor(VoiceStage.Speaking, "有点难过", "我没听清"))
+        assertEquals(XiaoYueExpression.Gentle, expressionFor(VoiceStage.Listening, "", "我没听清"))
+        val pose = shanNiuPose(VoiceStage.Thinking, 0f, 0f, 0f, 0f, 0f, curiosity = 1f)
+        assertTrue(pose.browOffset > 0f)
+    }
+
+    @Test
     fun distressTakesPriorityOverPositiveWordsAndEncouragement() {
         assertEquals(XiaoYueExpression.Caring, expressionFor(VoiceStage.Listening, "我今天不开心", ""))
         assertEquals(XiaoYueExpression.Caring, expressionFor(VoiceStage.Speaking, "有点难过", "你太棒了"))

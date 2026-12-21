@@ -41,6 +41,7 @@ internal class VoiceSession(
     private val listen: suspend (onPartial: (String) -> Unit) -> VoiceInputEvent,
     private val reply: suspend (String) -> String?,
     private val awaitPlayback: suspend () -> VoiceOutputError?,
+    private val handsFree: () -> Boolean = { false },
     private val settleMillis: Long = 450L,
     private val playbackDelay: () -> Long = { settleMillis },
 ) {
@@ -170,9 +171,10 @@ internal class VoiceSession(
                 val question = (result as? VoiceInputEvent.FinalResult)?.text.orEmpty().trim()
                 if (question.isEmpty()) {
                     val error = (result as? VoiceInputEvent.Error)?.error ?: VoiceInputError.NO_MATCH
-                    if (error == VoiceInputError.NO_MATCH && ++silenceCount < 3) {
+                    if (error == VoiceInputError.NO_MATCH && (++silenceCount < 3 || handsFree())) {
                         mutableState.value = VoiceState(VoiceStage.Resuming, answer = previousAnswer)
-                        delay(settleMillis.milliseconds)
+                        // Back off after repeated silence instead of leaving the user at the tap prompt.
+                        delay((if (silenceCount >= 3) maxOf(600L, settleMillis) else settleMillis).milliseconds)
                         continue
                     }
                     mutableState.value = VoiceState(inputError = error, answer = previousAnswer)

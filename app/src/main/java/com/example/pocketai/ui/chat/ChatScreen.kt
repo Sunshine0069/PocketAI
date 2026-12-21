@@ -987,7 +987,7 @@ private fun ChatMessageBubble(
                     text = { Text(stringResource(R.string.chat_copy)) },
                     onClick = {
                         showActions = false
-                        val clip = ClipData.newPlainText("PocketAI", message.content)
+                        val clip = ClipData.newPlainText(context.getString(R.string.app_name), message.content)
                         clip.description.extras = PersistableBundle().apply {
                             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                         }

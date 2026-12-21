@@ -29,6 +29,7 @@ private fun String.plain(limit: Int) = take(limit)
 
 internal class OnlineClient(client: OkHttpClient) {
     private val http = client.newBuilder()
+        .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS)
@@ -53,7 +54,16 @@ internal class OnlineClient(client: OkHttpClient) {
         lookupError("无法读取联网结果，请检查查询内容后重试。")
     }
 
-    suspend fun request(request: Request): JsonObject = suspendCancellableCoroutine { continuation ->
+    suspend fun request(request: Request): JsonObject = try {
+        execute(request)
+    } catch (timeout: InterruptedIOException) {
+        // Never replay a potentially billable search POST after an ambiguous timeout.
+        if (request.method != "GET") throw timeout
+        kotlinx.coroutines.delay(350)
+        execute(request)
+    }
+
+    private suspend fun execute(request: Request): JsonObject = suspendCancellableCoroutine { continuation ->
         val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -98,7 +108,7 @@ internal class OnlineClient(client: OkHttpClient) {
             val link = url.toString().replace("(", "%28").replace(")", "%29")
             val title = row.field("title")?.plain(90).orEmpty().ifBlank { url.host }
             val date = row.field("published_date")?.plain(45) ?: "未提供发布日期"
-            val snippet = if (summary == null) row.field("content")?.plain(160) else null
+            val snippet = row.field("content")?.plain(260)
             listOfNotNull("[$title]($link) · $date", snippet).joinToString("  \n")
         }.take(4)
         if (sources.isEmpty()) lookupError("未找到可核对的网页，请换个关键词。")
