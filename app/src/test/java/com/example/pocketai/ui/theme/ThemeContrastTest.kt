@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThemeContrastTest {
-    @Test fun gradientKeepsWhiteLabelsReadable() {
-        RedStops.forEach { checkText(Color.White, it) }
+    @Test fun gradientKeepsLabelsReadable() {
+        RedStops.forEach { checkText(OnRedGradient, it) }
     }
 
     @Test fun lightTheme() = verify(LightColorScheme)

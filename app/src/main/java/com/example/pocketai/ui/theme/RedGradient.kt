@@ -10,7 +10,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-internal val RedStops = listOf(Color(0xFFD2383C), Color(0xFFC62840), Color(0xFFAD193B))
+internal val RedStops = listOf(
+    Color(0xFFFFCCD5),
+    Color(0xFFFFDCE8),
+    Color(0xFFFFCCD5),
+)
+internal val OnRedGradient = Color(0xFF50223F)
 internal val RedGradient = Brush.linearGradient(RedStops)
 
 @Composable
@@ -27,7 +32,7 @@ internal fun RedGradientButton(
         modifier = if (enabled) modifier.background(RedGradient, shape) else modifier,
         enabled = enabled,
         shape = shape,
-        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = OnRedGradient),
         contentPadding = contentPadding,
         content = content,
     )

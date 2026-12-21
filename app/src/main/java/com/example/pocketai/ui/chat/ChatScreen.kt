@@ -50,7 +50,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import com.example.pocketai.ui.theme.OnRedGradient
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -883,7 +883,7 @@ private fun ChatMessageBubble(
         ChatRole.SYSTEM -> MaterialTheme.colorScheme.secondaryContainer
     }
     val contentColor = when (message.role) {
-        ChatRole.USER -> Color.White
+        ChatRole.USER -> OnRedGradient
         ChatRole.ASSISTANT -> MaterialTheme.colorScheme.onSurface
         ChatRole.SYSTEM -> MaterialTheme.colorScheme.onSecondaryContainer
     }
